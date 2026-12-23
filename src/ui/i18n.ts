@@ -1,0 +1,66 @@
+const en = {
+  tagline: 'Chat between two phones. No account, and no server of ours.',
+  yourName: 'Your name', nameHint: 'The other person will see it',
+  showCode: 'Show my code', scanCode: 'Scan a code',
+  emptyTitle: 'Nobody on the line yet', emptyText: 'Get together once: one phone shows a code and the other scans it. After that you can write from anywhere.',
+  showTitle: 'Scan this with the other phone', showText: 'It works once, for one person. Keep this screen open until they join.',
+  waiting: 'Waiting for the other phone', noRelay: 'No relay reachable. Check your connection.',
+  copyLink: 'Copy as a link', copied: 'Copied', linkWarning: 'Only send it to someone privately. Whoever opens it first becomes your contact.',
+  scanTitle: 'Point at the other phone', noCamera: 'The live camera is not available here. Take a photo of the code, or paste the link.',
+  takePhoto: 'Take a photo of the code', photoFailed: 'No code found in that photo. Get closer, keep it sharp and try again.', pasteLink: 'Paste a link', join: 'Connect', badCode: 'That is not a Tincan code.',
+  joining: 'Connecting', joinFailed: 'The other phone did not answer. Keep its code on screen and try again.', tryAgain: 'Try again',
+  joinAsk: 'Connect with the person who gave you this code?',
+  friend: 'Friend', back: 'Back', send: 'Send', message: 'Message', settings: 'Settings', close: 'Close', cancel: 'Cancel',
+  direct: 'Connected directly', relay: 'Connected through relays', offline: 'Not here right now', trying: 'Trying a direct line', noNetwork: 'You are offline',
+  chatEmpty: 'The line is open. Say something.', waits: 'They will get it if they open Tincan within 7 days.',
+  queued: 'Waiting to be sent', sent: 'Sent', delivered: 'Delivered',
+  details: 'Connection', route: 'Route', path: 'Network path', delay: 'Round trip', relays: 'Relays reached', safety: 'Safety code',
+  safetyText: 'Both phones must show the same number. If they differ, someone else answered the code: remove the contact.',
+  localNet: 'same local network', unknown: 'Unknown', remove: 'Remove contact', removeAsk: 'This deletes the conversation from this phone. To write again you will need a new code.', removeYes: 'Remove',
+  language: 'Language', theme: 'Theme', system: 'System', light: 'Light', dark: 'Dark',
+  otherTab: 'Tincan is open in another tab', otherTabText: 'Only one can hold the line at a time.', useHere: 'Use it here',
+  broken: 'Tincan could not open its storage', brokenText: 'Private browsing often blocks it. Try a normal window.',
+}
+const es: typeof en = {
+  tagline: 'Chat entre dos teléfonos. Sin cuenta y sin servidor nuestro.',
+  yourName: 'Tu nombre', nameHint: 'La otra persona lo va a ver',
+  showCode: 'Mostrar código', scanCode: 'Escanear código',
+  emptyTitle: 'Todavía no hay nadie en la línea', emptyText: 'Júntense una vez: un teléfono muestra un código y el otro lo escanea. Después se pueden escribir desde cualquier lugar.',
+  showTitle: 'Escanealo con el otro teléfono', showText: 'Sirve una sola vez, para una persona. Dejá esta pantalla abierta hasta que se conecte.',
+  waiting: 'Esperando al otro teléfono', noRelay: 'No se llega a ningún relay. Revisá tu conexión.',
+  copyLink: 'Copiar como enlace', copied: 'Copiado', linkWarning: 'Mandalo solo en privado. El primero que lo abra queda como tu contacto.',
+  scanTitle: 'Apuntá al otro teléfono', noCamera: 'La cámara en vivo no está disponible acá. Sacale una foto al código o pegá el enlace.',
+  takePhoto: 'Sacarle una foto al código', photoFailed: 'No se encontró un código en esa foto. Acercate, que salga nítida, y probá de nuevo.', pasteLink: 'Pegar un enlace', join: 'Conectar', badCode: 'Ese no es un código de Tincan.',
+  joining: 'Conectando', joinFailed: 'El otro teléfono no respondió. Dejá su código en pantalla y probá de nuevo.', tryAgain: 'Probar de nuevo',
+  joinAsk: '¿Conectarte con la persona que te dio este código?',
+  friend: 'Contacto', back: 'Volver', send: 'Enviar', message: 'Mensaje', settings: 'Ajustes', close: 'Cerrar', cancel: 'Cancelar',
+  direct: 'Conexión directa', relay: 'Conectado por relays', offline: 'No está en este momento', trying: 'Probando una línea directa', noNetwork: 'Estás sin conexión',
+  chatEmpty: 'La línea está abierta. Decí algo.', waits: 'Le va a llegar si abre Tincan dentro de los próximos 7 días.',
+  queued: 'Esperando para enviarse', sent: 'Enviado', delivered: 'Entregado',
+  details: 'Conexión', route: 'Ruta', path: 'Camino de red', delay: 'Ida y vuelta', relays: 'Relays alcanzados', safety: 'Código de seguridad',
+  safetyText: 'Los dos teléfonos tienen que mostrar el mismo número. Si no coincide, otra persona respondió el código: eliminá el contacto.',
+  localNet: 'misma red local', unknown: 'Desconocido', remove: 'Eliminar contacto', removeAsk: 'Esto borra la conversación de este teléfono. Para volver a escribirse van a necesitar un código nuevo.', removeYes: 'Eliminar',
+  language: 'Idioma', theme: 'Tema', system: 'Sistema', light: 'Claro', dark: 'Oscuro',
+  otherTab: 'Tincan está abierto en otra pestaña', otherTabText: 'Solo una puede tener la línea a la vez.', useHere: 'Usarlo acá',
+  broken: 'Tincan no pudo abrir su almacenamiento', brokenText: 'La navegación privada suele bloquearlo. Probá en una ventana normal.',
+}
+export type Key = keyof typeof en
+export type Lang = 'en' | 'es'
+export type Theme = 'system' | 'light' | 'dark'
+
+const read = (k: string) => { try { return localStorage.getItem('tincan.' + k) } catch { return null } }
+const write = (k: string, v: string) => { try { localStorage.setItem('tincan.' + k, v) } catch { /* private mode */ } }
+
+export const prefs = {
+  get lang(): Lang { const l = read('lang') ?? navigator.language.slice(0, 2); return l === 'es' ? 'es' : 'en' },
+  set lang(v: Lang) { write('lang', v); applyPrefs() },
+  get theme(): Theme { return (read('theme') as Theme) ?? 'system' },
+  set theme(v: Theme) { write('theme', v); applyPrefs() },
+  get name() { return read('name') ?? '' },
+  set name(v: string) { write('name', v.trim().slice(0, 40)) },
+}
+export function applyPrefs() {
+  document.documentElement.lang = prefs.lang
+  document.documentElement.dataset.theme = prefs.theme
+}
+export const t = (k: Key) => (prefs.lang === 'es' ? es : en)[k]

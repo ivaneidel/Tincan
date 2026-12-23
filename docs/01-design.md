@@ -1,0 +1,48 @@
+# Tincan: design
+
+Chat between two phones on cellular, with no server of ours. Text first; games can use the same link.
+
+## How two phones find and reach each other
+
+1. **Pair once.** Phone A shows a QR with a public key and a one-time secret. B scans it and answers through a relay. Both derive the same long-lived key. The first scanner wins.
+2. **Meet.** From that key both derive secret topics that change daily, and post encrypted greetings there on several public Nostr relays.
+3. **Connect.** They exchange WebRTC offers over those topics, learn their public addresses from STUN, and send to each other at once to open both NATs.
+4. **Talk.** Messages go straight between the phones. If no direct path exists, the same encrypted messages go through the relays.
+5. **Reconnect.** After sleep, a network change or silence, steps 2 to 4 repeat by themselves.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| One QR scan, not two | A relay is needed on cellular anyway, so it can carry the answer |
+| Several public relays | None is essential; any one that both phones reach will do |
+| A new author key per post | Relays cannot group posts by author |
+| Each WebRTC attempt is new | Replacing a dead connection is simpler and safer than repairing it |
+| Only the phone that showed the QR sends offers | No collisions between simultaneous offers |
+| Messages are numbered, saved, and resent until confirmed | In order and once, across any mix of routes and restarts |
+| No TURN | It would be our server, and relays already cover text |
+
+## What others can see
+
+- **Relays:** IP addresses, timing, rough sizes, and which topics one connection listens to. A phone subscribes to a week of topics at once, so a relay can link those days together. Never text or names.
+- **STUN servers:** IP address and time.
+- **The contact:** your IP address, as in any direct connection.
+
+## Known limits
+
+- No forward secrecy for messages stored on relays: someone who later gets a phone's key and kept the ciphertext could read them.
+- The key and history are stored unencrypted in the browser's storage.
+- The relays decide how long they really keep messages; 7 days is a request. The sender keeps unconfirmed ones and resends when both are online.
+- A clock wrong by more than about a day stops the phones from meeting.
+- With both apps closed nothing arrives, and there are no push alerts.
+- With no internet at all, pairing does not work (that would need two scans).
+
+## Games
+
+`Link` already has what a game needs; nothing uses it yet:
+
+- `sendApp(channel, data)`: ordered while direct, relays as fallback. Fits the turn-based `state`/`ack` pattern in html-games.
+- `sendFast(channel, data)`: direct only, unordered, may be lost. Fits paddle positions.
+- `app(channel, data, fast)` event for receiving.
+
+Next step: a small adapter with the `WSSNet` interface, so Generala could switch by changing its import. Real-time games should require the direct route.

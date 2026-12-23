@@ -1,0 +1,77 @@
+// Two real Chromes on this computer. The second one's camera sees a screenshot of the first one's screen.
+//   node lab/e2e.mjs            local relay
+//   node lab/e2e.mjs --public   the real public relays and STUN servers
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { chromium } from 'playwright-core'
+import * as d from './drive.mjs'
+import { startRelay, startStun, startWeb } from './infra.mjs'
+import { loadDefaults } from './defaults.mjs'
+
+const pub = process.argv.includes('--public')
+const shots = path.resolve('.lab/shots'); fs.mkdirSync(shots, { recursive: true })
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tincan-'))
+const port = pub ? 5301 : 5300, url = `http://localhost:${port}/`
+await startWeb('dist', port)
+let net
+if (pub) net = loadDefaults()
+else { await startRelay(7448, '127.0.0.1'); await startStun(3488); net = { relays: ['ws://localhost:7448'], stun: ['stun:127.0.0.1:3488'] } }
+const t0 = Date.now(), log = m => console.log(`  ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s  ${m}`)
+const check = (ok, what) => { log((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) throw new Error(what) }
+const errors = []
+const phone = { viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
+async function open(name, lang, scheme, args = []) {
+  const c = await chromium.launchPersistentContext(path.join(tmp, name), { channel: 'chrome', headless: true, colorScheme: scheme, permissions: ['camera'], args, ...phone })
+  await d.setup(c, { name, lang, ...net })
+  const p = c.pages()[0]; p.on('pageerror', e => errors.push(String(e))); p.on('console', m => m.type() === 'error' && errors.push(m.text()))
+  await p.goto(url); return [c, p]
+}
+const shot = (p, n) => pub ? null : p.screenshot({ path: `${shots}/${n}.png` })
+const contexts = []
+try {
+  const [ca, a] = await open('Ana', 'en', 'light'); contexts.push(ca)
+  await shot(a, '1-home-empty')
+  await a.click('.actions .btn.primary'); await a.waitForSelector('.qr svg'); await a.waitForTimeout(300)
+  const screen = path.join(tmp, 'screen.png'), film = path.join(tmp, 'camera.y4m')
+  await a.screenshot({ path: screen }); await shot(a, '2-code')
+  // A person's aim: the screen fills part of the view, slightly rotated and blurred.
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-loop', '1', '-i', screen, '-t', '1', '-r', '10', '-vf', 'scale=-2:660,pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,rotate=0.07:c=gray,gblur=sigma=0.7,format=yuv420p', film])
+  const [cb, b] = await open('Beto', 'es', 'dark', ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-video-capture=${film}`]); contexts.push(cb)
+  await b.click('.actions .btn:not(.primary)')
+  await Promise.all([a.waitForSelector('.composer'), b.waitForSelector('.composer')])
+  log('ok    B scanned the code off A\'s screen with its camera')
+  await Promise.all([d.waitRoute(a, 'direct', 30000), d.waitRoute(b, 'direct', 30000)]); log('ok    direct line')
+  const nasty = '<img src=x onerror="window.__pwned=1"> ¿ñandú? 日本語'
+  await d.say(a, 'Can you hear me?'); await d.waitHeard(b, 1); await d.say(b, 'Perfecto, y sin servidor en el medio'); await d.say(b, nasty)
+  await d.waitHeard(a, 2); await d.waitDelivered(a); await d.waitDelivered(b)
+  check((await d.heard(a))[1] === nasty && !await a.evaluate(() => window.__pwned), 'odd text arrives intact and is never run as HTML')
+  await a.waitForTimeout(150); await shot(a, '3-chat'); await shot(b, '4-chat-dark-es')
+  const long = 'x'.repeat(4000); await d.say(a, long); await d.waitHeard(b, 2)
+  check((await d.heard(b))[1].length === 4000, 'the longest message arrives whole')
+  const da = await d.details(a), db = await d.details(b); log(JSON.stringify(da))
+  check(da['Safety code'] === db['Código de seguridad'], 'both show the same safety code')
+  await d.say(a, 'That was a long one. Short again.'); await d.waitHeard(b, 3)
+  await a.click('.peer'); await shot(a, '5-details'); await a.click('dialog .icon-btn')
+  await b.click('.bar .icon-btn'); await b.waitForSelector('.contact'); await shot(b, '6-home-dark-es')
+  await b.click('.bar .icon-btn'); await shot(b, '7-settings-es'); await b.click('dialog .icon-btn'); await b.click('.contact')
+  check(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing overflows sideways')
+
+  const second = await cb.newPage(); await second.goto(url); await second.waitForSelector('h2')
+  check(await second.locator('h2').textContent() === 'Tincan está abierto en otra pestaña', 'a second tab does not take the line'); await second.close()
+
+  await b.reload(); await b.click('.contact'); await b.waitForFunction(() => document.querySelectorAll('.msg').length === 5)
+  await d.waitRoute(b, 'direct', 30000); await d.waitRoute(a, 'direct', 30000)
+  await d.say(a, 'back?'); await d.waitHeard(b, 4); log('ok    history and direct line return after a reload')
+
+  if (!pub) {
+    await b.evaluate(() => navigator.serviceWorker.ready); await b.reload(); await b.waitForSelector('.contact')
+    await cb.setOffline(true); await b.reload(); await b.click('.contact'); await b.waitForSelector('.msg'); log('ok    opens with no network at all'); await shot(b, '8-offline-es')
+    await cb.setOffline(false)
+  }
+  const real = errors.filter(e => !/WebSocket|ERR_INTERNET|Failed to load resource/.test(e))
+  check(!real.length, 'no page errors' + (real.length ? ': ' + real.join(' | ') : ''))
+  console.log('PASS ' + (pub ? 'public' : 'local'))
+} catch (e) { console.log('FAILED ' + e.message.split('\n')[0]); for (const [i, c] of contexts.entries()) await c.pages()[0].screenshot({ path: `${shots}/fail-${i}.png` }).catch(() => {}); process.exitCode = 1 }
+finally { await Promise.all(contexts.map(c => c.close())); fs.rmSync(tmp, { recursive: true, force: true }); process.exit() }

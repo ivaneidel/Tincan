@@ -1,0 +1,149 @@
+// Runs inside a container that has no network of its own. Builds this:
+//   phone A ── carrier NAT A ──┐
+//                              ├── "internet" (relay + STUN)
+//   phone B ── carrier NAT B ──┘
+import { execSync, spawn } from 'node:child_process'
+import readline from 'node:readline'
+const sh = c => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim()
+const ns = (n, c) => sh(`ip netns exec ${n} ${c}`)
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const t0 = Date.now(), log = m => console.log(`  ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s  ${m}`)
+const check = (ok, what) => { log((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) throw new Error(what) }
+const same = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), what + (JSON.stringify(a) === JSON.stringify(b) ? '' : `: got ${JSON.stringify(a)}`))
+
+function carrier(x, type) {
+  const n = x === 'A' ? 1 : 2, nat = 'nat' + x, phone = 'phone' + x, ext = `198.51.100.${n}0`
+  for (const s of [nat, phone]) { sh(`ip netns add ${s}`); ns(s, 'ip link set lo up') }
+  sh(`ip link add ext${x} netns ${nat} type veth peer name up${x} netns inet`)
+  sh(`ip link add int${x} netns ${nat} type veth peer name cell netns ${phone}`)
+  ns('inet', `ip link set up${x} master br0 up`)
+  ns(nat, `ip addr add ${ext}/24 dev ext${x}`); ns(nat, `ip link set ext${x} up`)
+  ns(nat, `ip addr add 10.${n}.0.1/24 dev int${x}`); ns(nat, `ip link set int${x} up`)
+  ns(phone, `ip addr add 10.${n}.0.2/24 dev cell`); ns(phone, 'ip link set cell up'); ns(phone, `ip route add default via 10.${n}.0.1`)
+  ns(nat, 'sysctl -qw net.ipv4.ip_forward=1')
+  ns(nat, `iptables -t nat -A POSTROUTING -o ext${x} -j MASQUERADE ${type === 'strict' ? '--random-fully' : ''}`)
+  ns(nat, 'iptables -P FORWARD DROP')
+  if (type === 'noudp') ns(nat, 'iptables -A FORWARD -p udp -j DROP')
+  ns(nat, `iptables -A FORWARD -i int${x} -o ext${x} -j ACCEPT`)
+  ns(nat, `iptables -A FORWARD -i ext${x} -o int${x} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`)
+  ns(nat, `iptables -A INPUT -i ext${x} -m conntrack --ctstate NEW -j DROP`)
+}
+/** The same check a person does with Trickle ICE: one socket, two STUN ports. */
+const portsSeen = x => ns('phone' + x, `node -e '
+  const s=require("dgram").createSocket("udp4"),out=[];
+  s.on("message",m=>{out.push(m.readUInt16BE(26)^0x2112); if(out.length==2){console.log(JSON.stringify(out));process.exit()}});
+  for(const p of [3478,3479]){const q=Buffer.alloc(20);q.writeUInt16BE(1,0);q.writeUInt32BE(0x2112a442,4);s.send(q,p,"198.51.100.1")}
+  setTimeout(()=>{console.log("[]");process.exit()},1500)'`)
+
+function child(space, file, arg) {
+  const p = spawn('ip', ['netns', 'exec', space, 'node', file, arg], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const pending = new Map(); let n = 0, up
+  const ready = new Promise(r => { up = r })
+  readline.createInterface({ input: p.stdout }).on('line', l => {
+    if (l[0] !== '\u0001') return
+    const m = JSON.parse(l.slice(1))
+    if (m.id === 0) return up()
+    const w = pending.get(m.id); pending.delete(m.id); m.error ? w.no(new Error(m.error)) : w.ok(m.value)
+  })
+  const call = (fn, ...args) => new Promise((ok, no) => { pending.set(++n, { ok, no: e => no(new Error(`${space} ${fn}: ${e.message}`)) }); p.stdin.write(JSON.stringify({ id: n, fn, args }) + '\n') })
+  return { ready, do: call, kill: () => p.kill('SIGKILL') }
+}
+
+const [name] = process.argv.slice(2)
+const [typeA, typeB] = { strict: ['strict', 'strict'], mixed: ['easy', 'strict'], noudp: ['noudp', 'easy'] }[name] ?? ['easy', 'easy']
+let a, b, infra
+try {
+  sh('ip netns add inet'); ns('inet', 'ip link set lo up'); ns('inet', 'ip link add br0 type bridge'); ns('inet', 'ip addr add 198.51.100.1/24 dev br0'); ns('inet', 'ip link set br0 up')
+  carrier('A', typeA); carrier('B', typeB)
+  infra = child('inet', '/work/lab/internet.mjs', ''); await infra.ready
+  for (const [x, other] of [['A', '10.2.0.2'], ['B', '10.1.0.2']]) {
+    let reached = true; try { ns('phone' + x, `ping -c1 -W1 ${other}`) } catch { reached = false }
+    check(!reached, `phone ${x} cannot reach the other phone's private address`)
+  }
+  for (const [x, type] of [['A', typeA], ['B', typeB]]) {
+    const p = JSON.parse(portsSeen(x))
+    check(type === 'noudp' ? !p.length : p.length === 2 && (p[0] === p[1]) === (type === 'easy'), `carrier ${x} behaves as "${type}": ports seen ${JSON.stringify(p)}`)
+  }
+  const net = { relays: ['ws://198.51.100.1:7447'], stun: ['stun:198.51.100.1:3478'] }
+  a = child('phoneA', '/work/lab/phone.mjs', JSON.stringify({ name: 'Ana', ...net }))
+  b = child('phoneB', '/work/lab/phone.mjs', JSON.stringify({ name: 'Beto', ...net }))
+  await Promise.all([a.ready, b.ready])
+  const link = await a.do('invite')
+  await b.do('goto', 'about:blank'); await b.do('goto', link)
+  await b.do('click', '.btn.primary')
+  await Promise.all([a.do('wait', '.composer'), b.do('wait', '.composer')])
+  log('paired')
+  const both = (f, ...x) => Promise.all([a.do(f, ...x), b.do(f, ...x)])
+  const talk = async (tag, n0A, n0B) => {
+    for (let i = 0; i < 3; i++) { await a.do('say', `${tag}-a${i}`); await b.do('say', `${tag}-b${i}`) }
+    await a.do('waitHeard', n0A + 3); await b.do('waitHeard', n0B + 3); await both('waitDelivered')
+    same((await b.do('heard')).slice(-3), [0, 1, 2].map(i => `${tag}-a${i}`), `${tag}: B got A's messages in order`)
+    same((await a.do('heard')).slice(-3), [0, 1, 2].map(i => `${tag}-b${i}`), `${tag}: A got B's messages in order`)
+  }
+
+  if (typeA === 'easy' && typeB === 'easy') {
+    const s = Date.now(); await both('waitRoute', 'direct'); log(`direct line up ${((Date.now() - s) / 1000).toFixed(1)}s after pairing`)
+    await talk('hello', 0, 0)
+    const d = await a.do('details'); log('details: ' + JSON.stringify(d))
+    check(d['Network path'] === 'IPv4', 'path is IPv4 through the carriers, not a local network')
+    check((await infra.do('stored')) === 0, 'no chat message touched the relay')
+    const flows = ns('natA', 'conntrack -L -p udp 2>/dev/null')
+    check(flows.includes('dst=198.51.100.20'), "carrier A's table shows traffic going straight to carrier B")
+  } else {
+    await both('waitRoute', 'relay'); await talk('fallback', 0, 0)
+    await sleep(16_000)
+    same(await both('route'), ['relay', 'relay'], 'still on relays after a full direct attempt')
+    await talk('later', 3, 3)
+    check((await infra.do('stored')) >= 12, 'messages went through the relay')
+  }
+
+  if (name === 'handover') {
+    // A new cell tower: new private address, new public address, every NAT mapping lost.
+    ns('natA', 'ip addr flush dev extA'); ns('natA', 'ip addr add 198.51.100.77/24 dev extA'); ns('natA', 'conntrack -F')
+    ns('phoneA', 'ip addr flush dev cell'); ns('natA', 'ip addr add 10.9.0.1/24 dev intA'); ns('phoneA', 'ip addr add 10.9.0.2/24 dev cell'); ns('phoneA', 'ip route replace default via 10.9.0.1')
+    log('phone A changed address'); const s = Date.now()
+    await talk('moved', 3, 3); log(`messages flowing again after ${((Date.now() - s) / 1000).toFixed(1)}s`)
+    for (const end = Date.now() + 40_000; ;) {
+      const direct = (await both('route')).every(r => r === 'direct')
+      const flows = direct ? ns('natB', 'conntrack -L -p udp 2>/dev/null') : ''
+      if (flows.includes('dst=198.51.100.77')) break
+      if (Date.now() > end) throw new Error('no direct line to the new address')
+      await sleep(300)
+    }
+    log(`direct again, to the new address, after ${((Date.now() - s) / 1000).toFixed(1)}s`)
+    await talk('settled', 6, 6)
+  }
+  if (name === 'tunnel') {
+    ns('natA', 'iptables -I FORWARD -j DROP'); log('phone A lost signal')
+    for (let i = 0; i < 3; i++) { await a.do('say', `dark-a${i}`); await b.do('say', `dark-b${i}`) }
+    await sleep(14_000)
+    same((await a.do('marks')).slice(-3), Array(3).fill('queued'), 'A shows its messages as waiting')
+    ns('natA', 'iptables -D FORWARD 1'); const s = Date.now(); log('signal is back')
+    await a.do('waitHeard', 6, 45000); await b.do('waitHeard', 6, 45000); log(`caught up ${((Date.now() - s) / 1000).toFixed(1)}s after the signal returned`)
+    same((await b.do('heard')).slice(-3), [0, 1, 2].map(i => `dark-a${i}`), "B has A's messages once, in order")
+    same((await a.do('heard')).slice(-3), [0, 1, 2].map(i => `dark-b${i}`), "A has B's messages once, in order")
+    await both('waitRoute', 'direct', 45000); log(`direct again after ${((Date.now() - s) / 1000).toFixed(1)}s`)
+  }
+  if (name === 'norelay') {
+    await infra.do('relay', false); log('the relay went down')
+    await talk('alone', 3, 3); await sleep(12_000)
+    same(await both('route'), ['direct', 'direct'], 'the direct line does not need the relay')
+    await talk('still', 6, 6)
+    await infra.do('relay', true)
+  }
+  if (name === 'closed') {
+    await b.do('goto', 'about:blank'); log('B closed the app')
+    await a.do('waitRoute', 'offline', 30000); log('A sees B leave')
+    for (let i = 0; i < 3; i++) await a.do('say', `while-away${i}`)
+    await sleep(1500); same((await a.do('marks')).slice(-3), Array(3).fill('sent'), 'A shows them as sent, not delivered')
+    await b.do('goto', 'http://localhost:8000/'); await b.do('click', '.contact'); await b.do('waitHeard', 6)
+    same((await b.do('heard')).slice(-3), [0, 1, 2].map(i => `while-away${i}`), 'B reopens and has them, in order')
+    await a.do('waitDelivered'); await both('waitRoute', 'direct'); log('delivered marks and the direct line are back')
+  }
+  same([...await a.do('errors'), ...await b.do('errors')], [], 'no page errors')
+  console.log(`PASS ${name}`)
+} catch (e) {
+  console.log(`FAILED ${name}: ${e.message}`)
+  try { log('routes: ' + await Promise.all([a.do('route'), b.do('route')])) } catch { /* not that far */ }
+  process.exitCode = 1
+} finally { a?.kill(); b?.kill(); infra?.kill(); process.exit() }
