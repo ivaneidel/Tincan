@@ -1,0 +1,129 @@
+# Tincan: protocol
+
+## From a QR to a direct line
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Phone A
+    participant R as Public relays (5)
+    participant S as STUN servers
+    actor B as Phone B
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over A,B: Pair, once, in person
+    A->>A: Make a key pair and a one-time secret
+    A-->>B: QR on screen: public key + secret
+    A->>R: Listen on a topic derived from the secret
+    B->>R: Join: B's public key and name, sealed with the secret
+    R->>A: Join
+    Note over A: The first to join wins
+    A->>R: Welcome: A's name, sealed with the shared key
+    R->>B: Welcome
+    Note over A,B: Both hold the same key, which never travelled
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over A,B: Meet, every time either app opens or its network changes
+    A->>R: Hello on today's secret topic
+    R->>B: Hello
+    B->>R: Hello, and the last message number received
+    R->>A: Hello
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over A,B: Connect, always started by the phone that showed the QR
+    A->>S: What is my public address?
+    S-->>A: IP and port
+    A->>R: Offer: addresses and certificate fingerprint, sealed
+    R->>B: Offer
+    B->>S: What is my public address?
+    S-->>B: IP and port
+    B->>R: Answer, sealed
+    R->>A: Answer
+    par Both send at once, which opens both NATs
+        A-->>B: UDP
+    and
+        B-->>A: UDP
+    end
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over A,B: Talk, with no relay in the path
+    A->>B: Message 7
+    B->>A: Got everything up to 7
+    loop Every 4 s
+        A->>B: Ping
+        B->>A: Pong
+    end
+    end
+```
+
+Everything a relay carries is encrypted and padded. Each post is signed by a new throwaway author.
+
+## Which route is in use
+
+```mermaid
+stateDiagram-v2
+    [*] --> Offline
+    Offline --> Relays: heard a hello
+    Relays --> Direct: an attempt succeeds
+    Relays --> Relays: an attempt fails, try again after 2 s up to 2 min
+    Direct --> Relays: 10 s of silence, or 2.5 s after a wake-up
+    Relays --> Offline: goodbye, or 50 s of silence
+    Direct --> Offline: goodbye
+
+    note right of Direct
+        Messages go phone to phone.
+        Games need this route.
+    end note
+    note right of Relays
+        Messages are stored on the relays, encrypted.
+    end note
+    note right of Offline
+        Messages are still posted, for up to 7 days.
+    end note
+```
+
+Messages are numbered and saved before sending. Whatever the route, the sender keeps each one until the other phone confirms its number.
+
+## Messages between the phones
+
+| Type | Carries | Relay | Direct |
+|---|---|---|---|
+| `hi` | Session, network counter, last number received | live | yes |
+| `bye` | Session | live | yes |
+| `offer` `answer` `cand` | WebRTC connection data | live | no |
+| `msg` | Number and text | **stored** | yes |
+| `ack` | Highest number received without gaps | live | yes |
+| `app` | Game data that must arrive | live | yes |
+| `ping` `pong` | Clock value | no | yes |
+| fast channel | Game data that may be lost | no | yes |
+
+## Pong
+
+There is no host. Only the player the ball is flying towards may decide what happens next, so the phones cannot disagree and nobody loses a point to lag.
+
+```mermaid
+sequenceDiagram
+    participant A as Phone A
+    participant B as Phone B
+    Note over A,B: About 60 packets a second each way on the fast channel, each with the complete state
+    A->>B: paddle, flight 12 (towards B), A's clock
+    B->>A: paddle, flight 12, B's clock, echo of A's clock
+    Note over A: Round trip = now - echoed clock - time B held it
+    Note over B: The ball reaches B, and only B may judge it
+    alt B's paddle is there
+        B->>A: flight 13 (towards A)
+    else it is not
+        B->>A: flight 13 (new serve), A scores
+    end
+    B--xA: a lost packet
+    B->>A: the next one repeats flight 13
+    Note over A: The highest flight number wins
+```
+
+- **Clocks:** flights are timed on the QR phone's clock. The other phone estimates the difference from its quickest recent round trip.
+- **Late news:** a hit is heard about half a round trip late, so the ball glides to where it already is instead of jumping.
+- **Interruptions:** after 0.7 s without packets the game pauses. The point is served again and the score stays.
+- **The outline** is your paddle as the other phone sent it back. How far it trails yours is one round trip.

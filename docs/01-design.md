@@ -4,6 +4,8 @@ Chat between two phones on cellular, with no server of ours. Text first; games c
 
 ## How two phones find and reach each other
 
+Diagrams: `02-protocol.md`.
+
 1. **Pair once.** Phone A shows a QR with a public key and a one-time secret. B scans it and answers through a relay. Both derive the same long-lived key. The first scanner wins.
 2. **Meet.** From that key both derive secret topics that change daily, and post encrypted greetings there on several public Nostr relays.
 3. **Connect.** They exchange WebRTC offers over those topics, learn their public addresses from STUN, and send to each other at once to open both NATs.
@@ -39,10 +41,9 @@ Chat between two phones on cellular, with no server of ours. Text first; games c
 
 ## Games
 
-`Link` already has what a game needs; nothing uses it yet:
+`Link` offers two channels to any feature:
 
 - `sendApp(channel, data)`: ordered while direct, relays as fallback. Fits the turn-based `state`/`ack` pattern in html-games.
-- `sendFast(channel, data)`: direct only, unordered, may be lost. Fits paddle positions.
-- `app(channel, data, fast)` event for receiving.
+- `sendFast(channel, data)`: direct only, unordered, may be lost.
 
-Next step: a small adapter with the `WSSNet` interface, so Generala could switch by changing its import. Real-time games should require the direct route.
+Pong uses only the fast one (see `02-protocol.md`). A turn-based game such as Generala could use the reliable one, through an adapter with the `WSSNet` interface.

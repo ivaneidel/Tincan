@@ -1,6 +1,7 @@
-import { ArrowLeft, Camera, Check, CheckCheck, Clock, Copy, QrCode, ScanLine, SendHorizontal, Settings, Trash2, X } from 'lucide'
+import { ArrowLeft, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, X } from 'lucide'
 import { renderSVG } from 'uqr'
 import './style.css'
+import { PONG, pongScreen } from './games/pong'
 import { loadNetConfig } from './net/config'
 import { decodeInvite, encodeInvite, safetyCode, type Invite } from './net/crypto'
 import { Link, MAX_TEXT, type LinkState } from './net/link'
@@ -34,7 +35,14 @@ function openLink(c: Contact) {
     state: s => { states.set(c.id, s); update('state', c.id) },
     message: () => update('messages', c.id),
     marks: () => update('messages', c.id),
-    app: () => { /* games will plug in here */ },
+    app: (channel, data) => {
+      if (channel !== PONG) return
+      if (game?.id === c.id) return game.receive(data)
+      // Packets while we are elsewhere mean the other person has the game open.
+      const known = inviting(c.id)
+      invites.set(c.id, Date.now())
+      if (!known) { update('state', c.id); watchInvite(c.id) }
+    },
   })
   links.set(c.id, link)
   link.start()
@@ -44,6 +52,28 @@ async function addPaired(p: Paired) {
   if (!links.has(p.id)) openLink(await store.addContact({ id: p.id, name: p.peerName, role: p.role, root: p.root }))
   void navigator.storage?.persist?.()
   await chat(p.id)
+}
+
+// ── Pong ────────────────────────────────────────────────────
+
+let game: { id: string; receive(data: unknown): void } | null = null
+const invites = new Map<string, number>()
+const inviting = (id: string) => Date.now() - (invites.get(id) ?? 0) < 1500
+function watchInvite(id: string) {
+  const timer = setInterval(() => { if (!inviting(id)) { clearInterval(timer); update('state', id) } }, 500)
+}
+
+function pong(c: Contact) {
+  const link = links.get(c.id)
+  if (!link) return
+  const view = pongScreen({
+    peer: nameOf(c), role: c.role, state: () => states.get(c.id) ?? offline,
+    send: p => link.sendFast(PONG, p), leave: () => void chat(c.id),
+  })
+  show('pong', ...view.el)
+  game = { id: c.id, receive: view.receive }
+  invites.delete(c.id)
+  leave = () => { view.stop(); game = null }
 }
 
 function statusText(s: LinkState): string {
@@ -72,7 +102,7 @@ async function home() {
     list.replaceChildren(...all.map(c => {
       const s = states.get(c.id) ?? offline
       return h('li', {}, h('button', { type: 'button', className: 'contact', onclick: () => chat(c.id) },
-        h('span', { className: 'who' }, h('strong', {}, nameOf(c)), h('small', {}, statusText(s))),
+        h('span', { className: 'who' }, h('strong', {}, nameOf(c)), h('small', {}, inviting(c.id) ? t('pongInvite').replace('{name}', nameOf(c)) : statusText(s))),
         c.unread > 0 && h('span', { className: 'unread' }, String(c.unread)), line(s.route, s.trying)))
     }))
   }
@@ -159,6 +189,8 @@ async function chat(id: string) {
   const contact = await store.contact(id), link = links.get(id)
   if (!contact || !link) return home()
   const wire = h('span'), status = h('small', { role: 'status' })
+  const invited = h('button', { className: 'invite', type: 'button', hidden: true, onclick: () => pong(contact) },
+    icon(Gamepad2, 20), h('span', {}, t('pongInvite').replace('{name}', nameOf(contact))), h('strong', {}, t('play')))
   const log = h('ol', { className: 'log', 'aria-live': 'polite' })
   const hint = h('p', { className: 'hint muted small' })
   const input = h('textarea', { rows: 1, maxLength: MAX_TEXT, placeholder: t('message'), 'aria-label': t('message'), enterKeyHint: 'send' })
@@ -175,8 +207,8 @@ async function chat(id: string) {
   show('chat',
     h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), home),
       h('button', { type: 'button', className: 'peer', onclick: () => details(contact) },
-        h('span', { className: 'who' }, h('strong', {}, nameOf(contact)), status), wire)),
-    log, hint,
+        h('span', { className: 'who' }, h('strong', {}, nameOf(contact)), status), wire), iconButton(Gamepad2, t('play'), () => pong(contact))),
+    invited, log, hint,
     h('form', { className: 'composer', onsubmit: (e: Event) => { e.preventDefault(); submit() } }, input,
       h('button', { className: 'send', 'aria-label': t('send'), title: t('send'), onpointerdown: (e: Event) => e.preventDefault() }, icon(SendHorizontal))))
 
@@ -184,6 +216,7 @@ async function chat(id: string) {
     const s = states.get(id) ?? offline
     status.textContent = statusText(s)
     wire.replaceChildren(line(s.route, s.trying))
+    invited.hidden = !inviting(id)
     hint.textContent = s.route === 'offline' && pool.connected ? t('waits') : ''
   }
   const rows = new Map<string, HTMLElement>()

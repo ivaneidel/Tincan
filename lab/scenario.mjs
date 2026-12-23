@@ -113,6 +113,21 @@ try {
     log(`direct again, to the new address, after ${((Date.now() - s) / 1000).toFixed(1)}s`)
     await talk('settled', 6, 6)
   }
+  if (name === 'pong') {
+    // A known amount of trouble on both carriers: 40 ms each way, some jitter, 4% loss.
+    for (const x of ['A', 'B']) ns('nat' + x, `tc qdisc add dev ext${x} root netem delay 40ms 4ms loss 4%`)
+    await a.do('openPong'); await b.do('wait', '.invite:not([hidden])'); log('ok    B is told that A is waiting'); await b.do('click', '.invite')
+    await both('waitPoints', 3); await sleep(5500)
+    const [pa, pb] = await both('readPong'); log('A ' + JSON.stringify(pa)); log('B ' + JSON.stringify(pb))
+    for (const p of [pa, pb]) { check(p.rtt >= 74 && p.rtt <= 100, `shows ${p.rtt} ms for a line built with 80 ms`); check(p.loss > 0.5 && p.loss < 10, `shows ${p.loss}% lost for a line that loses 4%`) }
+    const total = Math.max(pa.score[0] + pa.score[1], pb.score[0] + pb.score[1]); check(total >= 3, 'points are being played')
+    // The dead line must end the wait, not the game.
+    ns('natA', 'iptables -I FORWARD -j DROP'); await sleep(2500)
+    const cut = await a.do('readPong'); check(cut.note.length > 0, `pauses when the line drops: "${cut.note}"`)
+    ns('natA', 'iptables -D FORWARD 1'); await sleep(4000)
+    const [qa, qb] = await both('readPong')
+    check(qa.score[0] >= cut.score[0] && qa.score[1] >= cut.score[1] && !qa.note.includes('Waiting') && !qb.note.includes('Waiting'), 'resumes with the score kept')
+  }
   if (name === 'tunnel') {
     ns('natA', 'iptables -I FORWARD -j DROP'); log('phone A lost signal')
     for (let i = 0; i < 3; i++) { await a.do('say', `dark-a${i}`); await b.do('say', `dark-b${i}`) }

@@ -56,14 +56,26 @@ try {
   await a.click('.peer'); await shot(a, '5-details'); await a.click('dialog .icon-btn')
   await b.click('.bar .icon-btn'); await b.waitForSelector('.contact'); await shot(b, '6-home-dark-es')
   await b.click('.bar .icon-btn'); await shot(b, '7-settings-es'); await b.click('dialog .icon-btn'); await b.click('.contact')
+  await d.openPong(a); await a.waitForTimeout(400); await shot(a, '10-pong-waiting')
+  await b.waitForSelector('.invite:not([hidden])'); await shot(b, '11-pong-invite-es'); await b.click('.invite')
+  const court = await a.locator('.court').boundingBox()
+  const wiggle = async (ms) => { for (const end = Date.now() + ms; Date.now() < end;) { const x = court.x + court.width * (0.5 + 0.35 * Math.sin(Date.now() / 220)); await a.mouse.move(x, court.y + court.height * 0.9) } }
+  await wiggle(2600); await Promise.all([shot(a, '12-pong'), shot(b, '13-pong-dark-es')])
+  await Promise.all([d.waitPoints(a, 2), d.waitPoints(b, 2)]); await a.waitForTimeout(300)
+  const [ga, gb] = [await d.readPong(a), await d.readPong(b)]
+  check(ga.score[0] === gb.score[1] && ga.score[1] === gb.score[0], `Pong: both phones agree on the score (${ga.score.join(' : ')}), ${ga.rtt} ms`)
+  await a.waitForSelector('.over .btn:not([hidden])', { timeout: 60000 }); await shot(a, '14-pong-over'); await b.click('.over .btn')
+  await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); log('ok    Pong: rematch asked by the other player')
+  await a.click('.bar .icon-btn'); await b.waitForFunction(() => /Esperando/.test(document.querySelector('.note').textContent)); await b.click('.bar .icon-btn')
+  await d.say(a, 'good game'); await d.waitHeard(b, 4); log('ok    Pong: leaving returns to the chat')
   check(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing overflows sideways')
 
   const second = await cb.newPage(); await second.goto(url); await second.waitForSelector('h2')
   check(await second.locator('h2').textContent() === 'Tincan está abierto en otra pestaña', 'a second tab does not take the line'); await second.close()
 
-  await b.reload(); await b.click('.contact'); await b.waitForFunction(() => document.querySelectorAll('.msg').length === 5)
+  await b.reload(); await b.click('.contact'); await b.waitForFunction(() => document.querySelectorAll('.msg').length === 6)
   await d.waitRoute(b, 'direct', 30000); await d.waitRoute(a, 'direct', 30000)
-  await d.say(a, 'back?'); await d.waitHeard(b, 4); log('ok    history and direct line return after a reload')
+  await d.say(a, 'back?'); await d.waitHeard(b, 5); log('ok    history and direct line return after a reload')
 
   if (!pub) {
     await b.evaluate(() => navigator.serviceWorker.ready); await b.reload(); await b.waitForSelector('.contact')

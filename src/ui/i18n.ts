@@ -19,6 +19,9 @@ const en = {
   localNet: 'same local network', unknown: 'Unknown', remove: 'Remove contact', removeAsk: 'This deletes the conversation from this phone. To write again you will need a new code.', removeYes: 'Remove',
   language: 'Language', theme: 'Theme', system: 'System', light: 'Light', dark: 'Dark',
   otherTab: 'Tincan is open in another tab', otherTabText: 'Only one can hold the line at a time.', useHere: 'Use it here',
+  play: 'Play Pong', jitter: 'Variation', loss: 'Lost', playAgain: 'Play again', youWin: 'You win', youLose: 'You lose',
+  pongInvite: '{name} is waiting in Pong', pongWaiting: 'Waiting for {name} to open Pong', pongDirect: 'Pong needs a direct line. Waiting for one.', pongRestarting: 'Starting again',
+  echoHint: 'The outline is your paddle after a trip to the other phone and back.',
   broken: 'Tincan could not open its storage', brokenText: 'Private browsing often blocks it. Try a normal window.',
 }
 const es: typeof en = {
@@ -42,6 +45,9 @@ const es: typeof en = {
   localNet: 'misma red local', unknown: 'Desconocido', remove: 'Eliminar contacto', removeAsk: 'Esto borra la conversación de este teléfono. Para volver a escribirse van a necesitar un código nuevo.', removeYes: 'Eliminar',
   language: 'Idioma', theme: 'Tema', system: 'Sistema', light: 'Claro', dark: 'Oscuro',
   otherTab: 'Tincan está abierto en otra pestaña', otherTabText: 'Solo una puede tener la línea a la vez.', useHere: 'Usarlo acá',
+  play: 'Jugar al Pong', jitter: 'Variación', loss: 'Perdidos', playAgain: 'Jugar otra vez', youWin: 'Ganaste', youLose: 'Perdiste',
+  pongInvite: '{name} te espera en Pong', pongWaiting: 'Esperando a que {name} abra Pong', pongDirect: 'Pong necesita una línea directa. Esperando una.', pongRestarting: 'Empezando de nuevo',
+  echoHint: 'El contorno es tu paleta después de ir al otro teléfono y volver.',
   broken: 'Tincan no pudo abrir su almacenamiento', brokenText: 'La navegación privada suele bloquearlo. Probá en una ventana normal.',
 }
 export type Key = keyof typeof en
