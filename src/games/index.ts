@@ -1,0 +1,21 @@
+import { Dices, Joystick, Shapes, type IconNode } from 'lucide'
+import type { Key } from '../ui/i18n'
+import { generalaScreen } from './generala'
+import { pongScreen } from './pong'
+import type { GameScreen, Table } from './screen'
+import { shapesScreen } from './shapes'
+
+export interface Game {
+  title: Key
+  about: Key
+  icon: IconNode
+  open(o: Table): GameScreen
+  /** How long after its last packet the other person still counts as waiting in the game. */
+  linger: number
+}
+/** The key is also the channel name on the link. */
+export const GAMES: Record<string, Game> = {
+  generala: { title: 'generala', about: 'generalaAbout', icon: Dices, open: generalaScreen, linger: 25_000 },
+  shapes: { title: 'shapes', about: 'shapesAbout', icon: Shapes, open: shapesScreen, linger: 25_000 },
+  pong: { title: 'pong', about: 'pongAbout', icon: Joystick, open: pongScreen, linger: 1500 },
+}

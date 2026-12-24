@@ -56,7 +56,7 @@ try {
   await a.click('.peer'); await shot(a, '5-details'); await a.click('dialog .icon-btn')
   await b.click('.bar .icon-btn'); await b.waitForSelector('.contact'); await shot(b, '6-home-dark-es')
   await b.click('.bar .icon-btn'); await shot(b, '7-settings-es'); await b.click('dialog .icon-btn'); await b.click('.contact')
-  await d.openPong(a); await a.waitForTimeout(400); await shot(a, '10-pong-waiting')
+  await d.openGame(a, 'pong'); await a.waitForTimeout(400); await shot(a, '10-pong-waiting')
   await b.waitForSelector('.invite:not([hidden])'); await shot(b, '11-pong-invite-es'); await b.click('.invite')
   const court = await a.locator('.court').boundingBox()
   const wiggle = async (ms) => { for (const end = Date.now() + ms; Date.now() < end;) { const x = court.x + court.width * (0.5 + 0.35 * Math.sin(Date.now() / 220)); await a.mouse.move(x, court.y + court.height * 0.9) } }

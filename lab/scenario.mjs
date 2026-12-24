@@ -95,6 +95,14 @@ try {
     same(await both('route'), ['relay', 'relay'], 'still on relays after a full direct attempt')
     await talk('later', 3, 3)
     check((await infra.do('stored')) >= 12, 'messages went through the relay')
+    if (name === 'strict') {
+      const posts = await infra.do('posts'), start = Date.now()
+      await a.do('openGame', 'generala'); await b.do('click', '.invite:not([hidden])'); await both('botGenerala', 700); await both('waitFilled', 4); await both('stopBot'); await sleep(3500)
+      const [x, y] = await both('card'); same(x.rows, y.rows.map(r => [r[1], r[0]]), 'Generala over relays alone: same card on both')
+      const rate = ((await infra.do('posts')) - posts) / ((Date.now() - start) / 1000); check(rate < 4, `it stays polite: ${rate.toFixed(1)} posts a second from both phones`)
+      await both('leaveGame'); await a.do('openGame', 'shapes'); await b.do('click', '.invite:not([hidden])'); await a.do('botShapes', 100); await b.do('botShapes', 300)
+      await sleep(14_000); const s = await a.do('score'); check(s[0] >= 2 && s[1] === 0, `Shapes over relays alone: the quicker phone leads ${s.join(' : ')}`)
+    }
   }
 
   if (name === 'handover') {
@@ -116,7 +124,7 @@ try {
   if (name === 'pong') {
     // A known amount of trouble on both carriers: 40 ms each way, some jitter, 4% loss.
     for (const x of ['A', 'B']) ns('nat' + x, `tc qdisc add dev ext${x} root netem delay 40ms 4ms loss 4%`)
-    await a.do('openPong'); await b.do('wait', '.invite:not([hidden])'); log('ok    B is told that A is waiting'); await b.do('click', '.invite')
+    await a.do('openGame', 'pong'); await b.do('wait', '.invite:not([hidden])'); log('ok    B is told that A is waiting'); await b.do('click', '.invite')
     await both('waitPoints', 3); await sleep(5500)
     const [pa, pb] = await both('readPong'); log('A ' + JSON.stringify(pa)); log('B ' + JSON.stringify(pb))
     for (const p of [pa, pb]) { check(p.rtt >= 74 && p.rtt <= 100, `shows ${p.rtt} ms for a line built with 80 ms`); check(p.loss > 0.5 && p.loss < 10, `shows ${p.loss}% lost for a line that loses 4%`) }

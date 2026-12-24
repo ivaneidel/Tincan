@@ -1,23 +1,14 @@
-import { ArrowLeft, RotateCcw } from 'lucide'
+import { RotateCcw } from 'lucide'
 import { randomId, type Role } from '../net/crypto'
-import type { LinkState } from '../net/link'
-import { h, icon, iconButton, line } from '../ui/dom'
+import { h, icon } from '../ui/dom'
 import { t } from '../ui/i18n'
 import { ballAt, clampPaddle, H, PADDLE, planeOf, PongCore, RADIUS, W } from './pong-core'
+import { fill, gameBar, type GameScreen, type Table } from './screen'
 
-export const PONG = 'pong'
 const SEND_EVERY = 15
 const GRAPH = 5000
 
-interface Options {
-  peer: string
-  role: Role
-  state(): LinkState
-  send(packet: unknown): boolean
-  leave(): void
-}
-
-export function pongScreen(o: Options) {
+export function pongScreen(o: Table): GameScreen {
   const core = new PongCore(o.role, randomId(4))
   const flip = o.role === 1
   // Each player sees their own paddle at the bottom.
@@ -26,15 +17,15 @@ export function pongScreen(o: Options) {
 
   const court = h('canvas', { className: 'court', tabIndex: 0, 'aria-label': 'Pong' })
   const graph = h('canvas', { className: 'graph', 'aria-hidden': 'true' })
-  const wire = h('span')
   const score = h('p', { className: 'score', 'aria-live': 'polite' })
+  const bar = gameBar(o, 'Pong', score)
   const num = (label: string) => { const b = h('b', {}, '–'); return [h('div', {}, h('span', {}, label), b), b] as const }
   const [rttBox, rtt] = num(t('delay')), [jitBox, jit] = num(t('jitter')), [lossBox, loss] = num(t('loss'))
   const note = h('p', { className: 'note', role: 'status' })
   const again = h('button', { className: 'btn primary', type: 'button', hidden: true, onclick: () => core.again(performance.now()) }, icon(RotateCcw, 18), t('playAgain'))
   const stage = h('div', { className: 'stage' }, court, h('div', { className: 'over' }, note, again))
   const el = [
-    h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), o.leave), h('h1', {}, 'Pong'), score, wire),
+    bar.el,
     stage,
     h('section', { className: 'lag', 'aria-label': t('delay') }, h('div', { className: 'nums' }, rttBox, jitBox, lossBox), graph,
       h('p', { className: 'muted small' }, h('i', { className: 'ghost-key' }), t('echoHint'))),
@@ -138,13 +129,12 @@ export function pongScreen(o: Options) {
     const st = o.state()
     let say = ''
     if (st.route !== 'direct') say = t('pongDirect')
-    else if (!here) say = t('pongWaiting').replace('{name}', o.peer)
+    else if (!here) say = fill(t('gameWaiting'), o.peer, 'Pong')
     else if (f?.over) say = core.wantsAgain ? t('pongRestarting') : t(mine > theirs ? 'youWin' : 'youLose')
     if (note.textContent !== say) note.textContent = say
     again.hidden = !(here && f?.over && !core.wantsAgain)
     stage.classList.toggle('dim', !!say)
-    const shape = st.route + st.trying
-    if (wire.dataset.s !== shape) { wire.dataset.s = shape; wire.replaceChildren(line(st.route, st.trying)) }
+    bar.refresh()
   }
 
   const loop = () => {
@@ -154,7 +144,7 @@ export function pongScreen(o: Options) {
     if (dir) core.paddle = clampPaddle(core.paddle + dir * (flip ? -1 : 1) * dt * 0.13)
     if (core.step(now) === 'hit') navigator.vibrate?.(8)
     // Screens can run at 120 Hz; the line does not need that many packets.
-    if (now - lastSent >= SEND_EVERY - 2) { lastSent = now; o.send(core.packet(now)) }
+    if (now - lastSent >= SEND_EVERY - 2) { lastSent = now; o.sendFast(core.packet(now)) }
     colors(now)
     draw(now, dt)
     if (now - lastNums > 200) { lastNums = now; words(now); drawGraph(now) }

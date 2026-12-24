@@ -24,7 +24,7 @@ export const waitDelivered = (page, timeout = 20000) => page.waitForFunction(() 
   const m = [...document.querySelectorAll('.msg.out .mark')]; return m.length && m.every(x => x.dataset.mark === 'delivered')
 }, null, { timeout })
 export const waitRoute = (page, route, timeout = 20000) => page.waitForSelector(`.peer .line.${route}`, { timeout })
-export const openPong = page => page.click('.chat .bar > .icon-btn:last-child')
+export async function openGame(page, key) { await page.click('.chat .bar > .icon-btn:last-child'); await page.click(`[data-game=${key}]`) }
 export const readPong = page => page.evaluate(() => {
   const n = [...document.querySelectorAll('.nums b')].map(b => parseFloat(b.textContent))
   return { score: document.querySelector('.score').textContent.split(' : ').map(Number), rtt: n[0], jitter: n[1], loss: n[2], note: document.querySelector('.note').textContent }
@@ -38,3 +38,28 @@ export async function details(page) {
   await page.click('dialog .icon-btn')
   return d
 }
+/** Plays Generala through its buttons: takes any scoring row, crosses out when it must. */
+export const botGenerala = (page, every = 60) => page.evaluate(ms => {
+  clearInterval(window.__bot)
+  window.__bot = setInterval(() => {
+    if (!document.querySelector('.turn.mine')) return
+    const pick = document.querySelector('.cat.open') ?? document.querySelector('.cat.zero'), go = document.querySelector('.go'), die = document.querySelector('.die:not(:disabled):not(.held)')
+    if (pick && Math.random() < 0.6) pick.click(); else if (die && Math.random() < 0.4) die.click(); else if (!go.disabled) go.click(); else pick?.click()
+  }, ms)
+}, every)
+/** Taps the matching shape `ms` after it appears, with a real pointer event. */
+export const botShapes = (page, ms) => page.evaluate(ms => {
+  clearInterval(window.__bot); let seen = ''
+  window.__bot = setInterval(() => {
+    const want = document.querySelector('.target path')?.getAttribute('d')
+    if (!want) { seen = ''; return }
+    if (seen === want || document.querySelector('.cell.right')) return
+    seen = want
+    setTimeout(() => [...document.querySelectorAll('.cell')].find(c => c.querySelector('path')?.getAttribute('d') === want)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })), ms)
+  }, 10)
+}, ms)
+export const stopBot = page => page.evaluate(() => clearInterval(window.__bot))
+export const card = page => page.evaluate(() => ({ rows: [...document.querySelectorAll('.cat[data-cat]')].map(r => [...r.querySelectorAll('.val')].map(v => (/^\d+$/.test(v.textContent) ? +v.textContent : null))), sum: [...document.querySelectorAll('.sum b')].map(b => +b.textContent), say: document.querySelector('.turn').textContent }))
+export const waitFilled = (page, n, timeout = 40000) => page.waitForFunction(k => [...document.querySelectorAll('.cat[data-cat] .val')].filter(v => /^\d+$/.test(v.textContent)).length >= k, n, { timeout })
+export const score = page => page.$eval('.score', e => e.textContent.split(' : ').map(Number))
+export const leaveGame = page => page.click('.bar .icon-btn')

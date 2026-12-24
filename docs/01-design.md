@@ -46,4 +46,14 @@ Diagrams: `02-protocol.md`.
 - `sendApp(channel, data)`: ordered while direct, relays as fallback. Fits the turn-based `state`/`ack` pattern in html-games.
 - `sendFast(channel, data)`: direct only, unordered, may be lost.
 
-Pong uses only the fast one (see `02-protocol.md`). A turn-based game such as Generala could use the reliable one, through an adapter with the `WSSNet` interface.
+Games live in `src/games` and get a small `Table` interface (`screen.ts`), never the link itself. Add one in `src/games/index.ts`.
+
+| Game | Channel | Who decides |
+|---|---|---|
+| Pong | fast | The player the ball flies towards |
+| Generala | reliable | The player in turn; rules as in generala-v4 of html-games |
+| Shapes | reliable | Each phone times its own player; the lowest time wins |
+
+- **Shapes and lag:** the first message to arrive would favour the better line. Instead each phone counts from the moment it showed the board, and both build the same board from a shared number.
+- **`sync.ts`** keeps a small state equal on both phones: it sends the complete state and repeats it until the other side reports the same digest. On relays it groups quick changes and sends less often.
+- **Trust:** a modified app could cheat at dice or times. These games are for people who know each other.
