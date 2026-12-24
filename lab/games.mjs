@@ -32,16 +32,17 @@ try {
   await Promise.all([d.botGenerala(a), d.botGenerala(b)]); await Promise.all([d.waitFilled(a, 22, 60000), d.waitFilled(b, 22, 60000)])
   const [ca, cb] = [await d.card(a), await d.card(b)]
   check(JSON.stringify(ca.rows) === JSON.stringify(cb.rows.map(r => [r[1], r[0]])) && ca.sum[0] === cb.sum[1], `Generala: a whole game, equal on both (${ca.sum.join(' : ')}): "${ca.say}" / "${cb.say}"`)
-  await d.stopBot(a); await d.stopBot(b); await b.click('.go'); await a.waitForFunction(() => [...document.querySelectorAll('.sum b')].every(x => x.textContent === '0')); check(true, 'Generala: a new game starts for both')
+  await d.stopBot(a); await d.stopBot(b); await Promise.all([a, b].map(p => p.waitForSelector('.end[open]'))); await a.waitForTimeout(300); await Promise.all([shot(a, '26-generala-end'), shot(b, '27-generala-end-es')])
+  check(await d.mayRestart(a) === (ca.sum[0] >= ca.sum[1]) && await d.mayRestart(b) === (ca.sum[1] >= ca.sum[0]), 'Generala: only the winner can start again')
+  await d.restart([a, b]); await b.waitForSelector('.end[open]', { state: 'detached' }); await a.waitForFunction(() => [...document.querySelectorAll('.sum b')].every(x => x.textContent === '0')); check(true, 'Generala: a new game starts for both')
   // A 1 that lands on 1 used to look as if it had not been rolled.
-  const who = await a.$('.turn.mine') ? a : b, seen = await who.evaluate(async () => {
-    const real = Math.random, go = document.querySelector('.go'), die = document.querySelector('.die'), dots = () => die.querySelectorAll('circle').length, wait = ms => new Promise(r => setTimeout(r, ms))
-    Math.random = () => 0; go.click(); await wait(600); const before = dots(), during = new Set()
-    const o = new MutationObserver(() => during.add(dots())); o.observe(die, { childList: true })
-    go.click(); await wait(120); const turning = getComputedStyle(die).rotate; await wait(500); o.disconnect(); Math.random = real
-    return { before, during: [...during], turning, after: dots(), still: !die.classList.contains('tumble') }
-  })
-  check(seen.before === 1 && seen.after === 1 && seen.during.length >= 5 && !['none', '0deg'].includes(seen.turning) && seen.still, `Generala: a 1 that lands on 1 visibly rolls (${seen.during.join(' ')})`)
+  const who = await a.$('.turn.mine') ? a : b
+  await who.evaluate(() => { window.__real = Math.random; Math.random = () => 0; document.querySelector('.go').click() }); await who.waitForTimeout(1200)
+  check((await d.facing(who)).join() === '1,1,1,1,1', 'Generala: the faces on top are the real numbers')
+  await who.evaluate(() => { document.querySelector('.go').click(); Math.random = window.__real; window.__seen = new Set(); const die = document.querySelector('.die'), look = () => { const r = die.getBoundingClientRect(), f = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).map(x => x.closest('.face')).find(Boolean); if (f) window.__seen.add(f.dataset.face); window.__look = requestAnimationFrame(look) }; look() })
+  for (const [k, ms] of [[1, 90], [2, 110], [3, 110], [4, 130]]) { await who.waitForTimeout(ms); await who.locator('.dice').screenshot({ path: `.lab/shots/dice-${k}.png` }) }
+  await who.waitForTimeout(1000); const seen = await who.evaluate(() => { cancelAnimationFrame(window.__look); return [...window.__seen] })
+  check(seen.length >= 3 && (await d.facing(who)).join() === '1,1,1,1,1', `Generala: a 1 that lands on 1 visibly rolls (faces seen: ${seen.join(' ')})`)
   await d.leaveGame(a); await d.leaveGame(b)
 
   await join('shapes'); await a.waitForSelector('.target svg'); await a.waitForTimeout(150); await Promise.all([shot(a, '23-shapes'), shot(b, '24-shapes-small-es')])
@@ -49,10 +50,11 @@ try {
   check(/One second/.test(wrong), 'Shapes: a wrong tap says what it costs')
   await d.botShapes(a, 150); await d.botShapes(b, 330)
   await b.waitForFunction(() => +document.querySelector('.score').textContent.split(' : ')[1] >= 2, null, { timeout: 30000 }); await a.waitForSelector('.cell.right'); await shot(a, '25-shapes-result')
-  await Promise.all([a, b].map(p => p.waitForSelector('.shapes .btn:not([hidden])', { timeout: 50000 })))
+  await Promise.all([a, b].map(p => p.waitForSelector('.end[open]', { timeout: 50000 })))
   const [sa, sb] = [await d.score(a), await d.score(b)]
   check(sa[0] === 5 && sa[0] === sb[1] && sa[1] === sb[0], `Shapes: the quicker bot wins, equal on both (${sa.join(' : ')})`)
-  await b.click('.shapes .btn'); await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); check(true, 'Shapes: a new match starts for both')
+  check(await d.mayRestart(a) && !await d.mayRestart(b), 'Shapes: only the winner can start again'); await shot(b, '28-shapes-end-es')
+  await d.restart([a, b]); await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); check(true, 'Shapes: a new match starts for both')
   await d.stopBot(a); await d.stopBot(b); await d.leaveGame(a); await a.waitForSelector('.composer')
   await a.waitForSelector('.invite:not([hidden])'); await d.leaveGame(b); await a.waitForSelector('.invite', { state: 'hidden', timeout: 3000 }); check(true, 'leaving a game withdraws the invitation at once')
   check(!errors.length, 'no page errors' + errors.join(' | ')); console.log('PASS games')

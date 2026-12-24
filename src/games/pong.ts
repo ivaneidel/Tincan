@@ -1,9 +1,8 @@
-import { RotateCcw } from 'lucide'
 import { randomId, type Role } from '../net/crypto'
-import { h, icon } from '../ui/dom'
+import { h } from '../ui/dom'
 import { t } from '../ui/i18n'
 import { ballAt, clampPaddle, H, PADDLE, planeOf, PongCore, RADIUS, W } from './pong-core'
-import { fill, gameBar, type GameScreen, type Table } from './screen'
+import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 
 const SEND_EVERY = 15
 const GRAPH = 5000
@@ -22,8 +21,8 @@ export function pongScreen(o: Table): GameScreen {
   const num = (label: string) => { const b = h('b', {}, '–'); return [h('div', {}, h('span', {}, label), b), b] as const }
   const [rttBox, rtt] = num(t('delay')), [jitBox, jit] = num(t('jitter')), [lossBox, loss] = num(t('loss'))
   const note = h('p', { className: 'note', role: 'status' })
-  const again = h('button', { className: 'btn primary', type: 'button', hidden: true, onclick: () => core.again(performance.now()) }, icon(RotateCcw, 18), t('playAgain'))
-  const stage = h('div', { className: 'stage' }, court, h('div', { className: 'over' }, note, again))
+  const end = endModal(o, () => { core.again(performance.now()); end.hide() })
+  const stage = h('div', { className: 'stage' }, court, h('div', { className: 'over' }, note))
   const el = [
     bar.el,
     stage,
@@ -132,7 +131,10 @@ export function pongScreen(o: Table): GameScreen {
     else if (!here) say = fill(t('gameWaiting'), o.peer, 'Pong')
     else if (f?.over) say = core.wantsAgain ? t('pongRestarting') : t(mine > theirs ? 'youWin' : 'youLose')
     if (note.textContent !== say) note.textContent = say
-    again.hidden = !(here && f?.over && !core.wantsAgain)
+    if (f?.over && !core.wantsAgain) {
+      const won = mine > theirs, them = o.others()[0], rows: [string, string][] = [[t('you'), String(mine)], [o.peer, String(theirs)]]
+      end.show(f.n, t(won ? 'youWin' : 'youLose'), won ? rows : rows.reverse(), [won ? o.me : them], here ? [them] : [])
+    } else end.hide()
     stage.classList.toggle('dim', !!say)
     bar.refresh()
   }
@@ -157,6 +159,7 @@ export function pongScreen(o: Table): GameScreen {
     receive: (_from: string, packet: unknown) => core.receive(packet, performance.now()),
     stop() {
       cancelAnimationFrame(frame)
+      end.hide()
       window.removeEventListener('keydown', key)
       window.removeEventListener('keyup', key)
     },

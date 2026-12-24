@@ -1,40 +1,10 @@
-import { Dices, Play, RotateCcw, SkipForward } from 'lucide'
+import { Dices, Play, SkipForward } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { t, type Key } from '../ui/i18n'
+import { die } from './dice'
 import { CATS, choose, generalaRules, hold, isOver, newGame, nothing, option, roll, skip, total, type Generala } from './generala-core'
-import { fill, gameBar, type GameScreen, type Table } from './screen'
+import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { nextGame, Synced } from './sync'
-
-const PIPS: Record<number, [number, number][]> = {
-  1: [[50, 50]], 2: [[26, 26], [74, 74]], 3: [[26, 26], [50, 50], [74, 74]], 4: [[26, 26], [74, 26], [26, 74], [74, 74]],
-  5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]], 6: [[26, 24], [74, 24], [26, 50], [74, 50], [26, 76], [74, 76]],
-}
-const face = (v: number) => `<svg viewBox="0 0 100 100" aria-hidden="true">${PIPS[v].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="10"/>`).join('')}</svg>`
-
-/**
- * Rolls a die on screen: it turns while other numbers go by, then shows the real one. The result never
- * goes by early, so a 1 that lands on 1 is seen to move. For looks only; the roll has already been decided.
- */
-const STEPS = [2, 4, 1, 5, 3], STEP_MS = 65
-function tumbler(die: HTMLElement, place: number) {
-  let timer: ReturnType<typeof setInterval> | undefined
-  const stop = () => { clearInterval(timer); timer = undefined; die.classList.remove('tumble') }
-  return {
-    stop,
-    roll(value: number) {
-      stop()
-      void die.offsetWidth
-      die.classList.add('tumble')
-      let k = 0
-      const next = () => {
-        if (k === STEPS.length) { stop(); die.innerHTML = face(value); return }
-        die.innerHTML = face(((value - 1 + STEPS[(k++ + place) % STEPS.length]) % 6) + 1)
-      }
-      timer = setInterval(next, STEP_MS)
-      next()
-    },
-  }
-}
 
 export function generalaScreen(o: Table): GameScreen {
   const now = () => performance.now()
@@ -70,8 +40,8 @@ export function generalaScreen(o: Table): GameScreen {
     card.classList.toggle('many', order.length > 2)
     card.replaceChildren(h('div', { className: 'cat head' }, h('span'), ...heads), ...rows.map(r => r.row), h('div', { className: 'cat sum' }, h('span', {}, 'Total'), ...sums))
   }
-  const dice = [0, 1, 2, 3, 4].map(i => h('button', { type: 'button', className: 'die', onclick: () => { if (mine()) act(hold(sync.state, i)) } }))
-  const tumblers = dice.map(tumbler)
+  const dice = [0, 1, 2, 3, 4].map(i => die(() => { if (mine()) act(hold(sync.state, i)) }))
+  const end = endModal(o, () => start())
   const hint = h('p', { className: 'muted small' })
   const go = h('button', { type: 'button', className: 'btn primary go', onclick: () => {
     if (canStart()) start()
@@ -87,7 +57,7 @@ export function generalaScreen(o: Table): GameScreen {
   }
   const canStart = () => {
     const s = sync.state, here = sync.here(now())
-    if (s.g > 0 && isOver(s)) return !o.group || here.length > 0
+    if (s.g > 0 && isOver(s)) return false
     // In a group someone decides when everyone is in. A game whose players all left can be replaced.
     return o.group && here.length > 0 && (s.g === 0 || !s.players.some(p => p !== o.me && here.includes(p)))
   }
@@ -98,7 +68,7 @@ export function generalaScreen(o: Table): GameScreen {
 
   function status(s: Generala) {
     const here = sync.here(now())
-    if (s.g === 0 || (o.group && canStart() && !isOver(s))) return !here.length ? fill(t(o.group ? 'gameWaitingAny' : 'gameWaiting'), o.peer, 'Generala') : fill(t('ready'), here.map(o.nameOf).join(', '))
+    if (s.g === 0 || (o.group && canStart())) return !here.length ? fill(t(o.group ? 'gameWaitingAny' : 'gameWaiting'), o.peer, 'Generala') : fill(t('ready'), here.map(o.nameOf).join(', '))
     if (isOver(s)) {
       const points = s.cards.map(total), best = Math.max(...points), top = points.flatMap((p, i) => (p === best ? [i] : []))
       if (top.length > 1 && (s.players.length === 2 || top.includes(seat()))) return t('draw')
@@ -129,21 +99,24 @@ export function generalaScreen(o: Table): GameScreen {
       }
     })
     const rolled = s.roll > 0, fresh = s.g === drawn.g && s.n > drawn.n && rolled && (s.roll > drawn.roll || s.turn !== drawn.turn)
-    dice.forEach((d, i) => {
-      const kept = rolled && s.held[i], value = String(s.dice[i])
-      if (fresh && !(kept && drawn.roll > 0)) tumblers[i].roll(s.dice[i])
-      else if (d.dataset.v !== value) { tumblers[i].stop(); d.innerHTML = face(s.dice[i]) }
-      d.dataset.v = value
+    dice.forEach((one, i) => {
+      const kept = rolled && s.held[i], d = one.el
+      if (fresh && !(kept && drawn.roll > 0)) one.roll(s.dice[i], i)
+      else one.show(s.dice[i])
       d.disabled = !my || !rolled || s.roll >= 3
       d.classList.toggle('held', kept)
       d.classList.toggle('idle', !rolled)
-      d.setAttribute('aria-label', `${s.dice[i]}`)
       d.setAttribute('aria-pressed', String(kept))
     })
     hint.textContent = !my || !rolled ? '' : s.roll >= 3 ? t('pickRow') : s.held.every(Boolean) ? t('allHeld') : t('holdHint')
-    const [label, node] = canStart() ? [t(over ? 'playAgain' : 'start'), over ? RotateCcw : Play] : canSkip() ? [t('skipTurn'), SkipForward] : [`${t('roll')} ${Math.min(3, s.roll + 1)}/3`, Dices]
+    const [label, node] = canStart() ? [t('start'), Play] : canSkip() ? [t('skipTurn'), SkipForward] : [`${t('roll')} ${Math.min(3, s.roll + 1)}/3`, Dices]
     if (go.dataset.l !== label) { go.dataset.l = label; go.replaceChildren(icon(node, 20), label) }
+    go.hidden = over
     go.disabled = !canStart() && !canSkip() && (!my || s.roll >= 3 || (rolled && s.held.every(Boolean)))
+    if (over) {
+      const best = Math.max(...s.cards.map(total)), order = s.players.map((p, i) => ({ p, n: total(s.cards[i]) })).sort((a, b) => b.n - a.n)
+      end.show(s.g, status(s), order.map(x => [name(x.p), String(x.n)]), order.filter(x => x.n === best).map(x => x.p), sync.here(now()))
+    } else end.hide()
     drawn = s
   }
 
@@ -157,8 +130,8 @@ export function generalaScreen(o: Table): GameScreen {
   sync.tick(now())
   render()
   return {
-    el: [bar.el, say, card, h('div', { className: 'tray' }, h('div', { className: 'dice' }, ...dice), hint, go)],
+    el: [bar.el, say, card, h('div', { className: 'tray' }, h('div', { className: 'dice' }, ...dice.map(d => d.el)), hint, go)],
     receive: (from, d) => sync.receive(from, d, now()),
-    stop() { clearInterval(timer); tumblers.forEach(x => x.stop()); sync.leave() },
+    stop() { clearInterval(timer); end.hide(); sync.leave() },
   }
 }

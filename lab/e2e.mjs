@@ -64,8 +64,10 @@ try {
   await Promise.all([d.waitPoints(a, 2), d.waitPoints(b, 2)]); await a.waitForTimeout(300)
   const [ga, gb] = [await d.readPong(a), await d.readPong(b)]
   check(ga.score[0] === gb.score[1] && ga.score[1] === gb.score[0], `Pong: both phones agree on the score (${ga.score.join(' : ')}), ${ga.rtt} ms`)
-  await a.waitForSelector('.over .btn:not([hidden])', { timeout: 60000 }); await shot(a, '14-pong-over'); await b.click('.over .btn')
-  await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); log('ok    Pong: rematch asked by the other player')
+  await Promise.all([a, b].map(p => p.waitForSelector('.end[open]', { timeout: 60000 }))); await a.waitForTimeout(250); await shot(a, '14-pong-over')
+  const pongWon = (await d.readPong(a)).score[0] === 7; check(await d.mayRestart(a) === pongWon && await d.mayRestart(b) === !pongWon, 'Pong: only the winner can start again')
+  await d.restart([a, b])
+  await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); log('ok    Pong: rematch starts for both')
   await a.click('.bar .back'); await b.waitForFunction(() => /Esperando/.test(document.querySelector('.note').textContent)); await b.click('.bar .back')
   await d.say(a, 'good game'); await d.waitHeard(b, 4); log('ok    Pong: leaving returns to the chat')
   check(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing overflows sideways')

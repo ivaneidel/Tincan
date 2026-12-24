@@ -88,3 +88,8 @@ export const go = page => page.click('.go:not(:disabled)')
 export const tooWide = page => page.evaluate(() => [...document.querySelectorAll('.screen, .screen *, dialog, dialog *')]
   .filter(e => { const o = getComputedStyle(e).overflowX, r = e.getBoundingClientRect(); return !e.closest('svg') && r.width > 0 && (r.right > innerWidth + 1 || r.left < -1 || ((o === 'auto' || o === 'scroll') && e.scrollWidth > e.clientWidth + 1)) })
   .map(e => `${e.tagName.toLowerCase()}.${e.className} "${e.textContent.trim().slice(0, 30)}"`).slice(0, 5))
+/** The number a die is really showing: the face under its centre, whatever the state says. */
+export const facing = page => page.$$eval('.die', els => els.map(e => { const r = e.getBoundingClientRect(); return +(document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).map(x => x.closest('.face')).find(Boolean)?.dataset.face ?? 0) }))
+/** In the result box: is "play again" offered here? */
+export const mayRestart = page => page.$eval('.end .btn.primary', b => !b.hidden && !b.disabled)
+export async function restart(pages) { for (const p of pages) if (await mayRestart(p)) { await p.click('.end .btn.primary'); return p } throw new Error('nobody can start another game') }

@@ -1,7 +1,7 @@
-import { Play, RotateCcw } from 'lucide'
+import { Play } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { t } from '../ui/i18n'
-import { fill, gameBar, type GameScreen, type Table } from './screen'
+import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { board, CELLS, newShapes, noShapes, scoreOf, settled, SHAPES, ShapesPlayer, shapesRules, winnerOf, type Shapes } from './shapes-core'
 import { nextGame, Synced } from './sync'
 
@@ -18,14 +18,15 @@ export function shapesScreen(o: Table): GameScreen {
   const start = () => sync.set(newShapes(nextGame(sync.state.g), o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1']), now())
   const canStart = () => {
     const s = sync.state, here = sync.here(now())
-    if (player.phase === 'over') return !o.group || here.length > 0
+    if (player.phase === 'over') return false
     return o.group && here.length > 0 && (s.g === 0 || !s.players.some(p => p !== o.me && here.includes(p)))
   }
 
   const score = h('p', { className: 'score', 'aria-live': 'polite' })
   const bar = gameBar(o, t('shapes'), o.group ? undefined : score)
   const target = h('div', { className: 'target', role: 'img' }), say = h('p', { className: 'note', role: 'status' }), times = h('p', { className: 'muted times' })
-  const again = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: start })
+  const again = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: start }, icon(Play, 18), t('start'))
+  const end = endModal(o, start)
   const board6 = h('ul', { className: 'chips', hidden: true })
   const cells = Array.from({ length: CELLS }, (_, i) => {
     const b = h('button', { type: 'button', className: 'cell', 'aria-label': String(i + 1) })
@@ -72,11 +73,13 @@ export function shapesScreen(o: Table): GameScreen {
       }
     }
     again.hidden = !canStart()
-    const label = t(phase === 'over' ? 'playAgain' : 'start')
-    if (again.dataset.l !== label) { again.dataset.l = label; again.replaceChildren(icon(phase === 'over' ? RotateCcw : Play, 18), label) }
     const [line, detail] = words(s, here, points, me)
     if (line !== null && say.textContent !== line) say.textContent = line
     if (times.textContent !== detail) times.textContent = detail
+    if (phase === 'over') {
+      const best = Math.max(...points), order = s.players.map((p, i) => ({ p, n: points[i] })).sort((a, b) => b.n - a.n)
+      end.show(s.g, line ?? '', order.map(x => [name(x.p), String(x.n)]), order.filter(x => x.n === best).map(x => x.p), here)
+    } else end.hide()
   }
 
   function words(s: Shapes, here: string[], points: number[], me: number): [string | null, string] {
@@ -127,6 +130,6 @@ export function shapesScreen(o: Table): GameScreen {
   return {
     el: [bar.el, h('div', { className: 'ask' }, target, h('div', {}, say, times), board6, again), h('div', { className: 'cells' }, ...cells), h('p', { className: 'muted small foot' }, t('shapesFair'))],
     receive: (from, d) => sync.receive(from, d, now()),
-    stop() { cancelAnimationFrame(frame); sync.leave() },
+    stop() { cancelAnimationFrame(frame); end.hide(); sync.leave() },
   }
 }
