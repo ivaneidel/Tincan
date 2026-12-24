@@ -11,6 +11,31 @@ const PIPS: Record<number, [number, number][]> = {
 }
 const face = (v: number) => `<svg viewBox="0 0 100 100" aria-hidden="true">${PIPS[v].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="10"/>`).join('')}</svg>`
 
+/**
+ * Rolls a die on screen: it turns while other numbers go by, then shows the real one. The result never
+ * goes by early, so a 1 that lands on 1 is seen to move. For looks only; the roll has already been decided.
+ */
+const STEPS = [2, 4, 1, 5, 3], STEP_MS = 65
+function tumbler(die: HTMLElement, place: number) {
+  let timer: ReturnType<typeof setInterval> | undefined
+  const stop = () => { clearInterval(timer); timer = undefined; die.classList.remove('tumble') }
+  return {
+    stop,
+    roll(value: number) {
+      stop()
+      void die.offsetWidth
+      die.classList.add('tumble')
+      let k = 0
+      const next = () => {
+        if (k === STEPS.length) { stop(); die.innerHTML = face(value); return }
+        die.innerHTML = face(((value - 1 + STEPS[(k++ + place) % STEPS.length]) % 6) + 1)
+      }
+      timer = setInterval(next, STEP_MS)
+      next()
+    },
+  }
+}
+
 export function generalaScreen(o: Table): GameScreen {
   const now = () => performance.now()
   let drawn = nothing
@@ -46,6 +71,7 @@ export function generalaScreen(o: Table): GameScreen {
     card.replaceChildren(h('div', { className: 'cat head' }, h('span'), ...heads), ...rows.map(r => r.row), h('div', { className: 'cat sum' }, h('span', {}, 'Total'), ...sums))
   }
   const dice = [0, 1, 2, 3, 4].map(i => h('button', { type: 'button', className: 'die', onclick: () => { if (mine()) act(hold(sync.state, i)) } }))
+  const tumblers = dice.map(tumbler)
   const hint = h('p', { className: 'muted small' })
   const go = h('button', { type: 'button', className: 'btn primary go', onclick: () => {
     if (canStart()) start()
@@ -104,14 +130,15 @@ export function generalaScreen(o: Table): GameScreen {
     })
     const rolled = s.roll > 0, fresh = s.g === drawn.g && s.n > drawn.n && rolled && (s.roll > drawn.roll || s.turn !== drawn.turn)
     dice.forEach((d, i) => {
-      if (d.dataset.v !== String(s.dice[i])) { d.dataset.v = String(s.dice[i]); d.innerHTML = face(s.dice[i]) }
-      const kept = rolled && s.held[i]
+      const kept = rolled && s.held[i], value = String(s.dice[i])
+      if (fresh && !(kept && drawn.roll > 0)) tumblers[i].roll(s.dice[i])
+      else if (d.dataset.v !== value) { tumblers[i].stop(); d.innerHTML = face(s.dice[i]) }
+      d.dataset.v = value
       d.disabled = !my || !rolled || s.roll >= 3
       d.classList.toggle('held', kept)
       d.classList.toggle('idle', !rolled)
       d.setAttribute('aria-label', `${s.dice[i]}`)
       d.setAttribute('aria-pressed', String(kept))
-      if (fresh && !(kept && drawn.roll > 0)) { d.classList.remove('spin'); void d.offsetWidth; d.classList.add('spin') }
     })
     hint.textContent = !my || !rolled ? '' : s.roll >= 3 ? t('pickRow') : s.held.every(Boolean) ? t('allHeld') : t('holdHint')
     const [label, node] = canStart() ? [t(over ? 'playAgain' : 'start'), over ? RotateCcw : Play] : canSkip() ? [t('skipTurn'), SkipForward] : [`${t('roll')} ${Math.min(3, s.roll + 1)}/3`, Dices]
@@ -132,6 +159,6 @@ export function generalaScreen(o: Table): GameScreen {
   return {
     el: [bar.el, say, card, h('div', { className: 'tray' }, h('div', { className: 'dice' }, ...dice), hint, go)],
     receive: (from, d) => sync.receive(from, d, now()),
-    stop() { clearInterval(timer); sync.leave() },
+    stop() { clearInterval(timer); tumblers.forEach(x => x.stop()); sync.leave() },
   }
 }

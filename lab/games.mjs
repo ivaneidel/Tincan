@@ -33,6 +33,15 @@ try {
   const [ca, cb] = [await d.card(a), await d.card(b)]
   check(JSON.stringify(ca.rows) === JSON.stringify(cb.rows.map(r => [r[1], r[0]])) && ca.sum[0] === cb.sum[1], `Generala: a whole game, equal on both (${ca.sum.join(' : ')}): "${ca.say}" / "${cb.say}"`)
   await d.stopBot(a); await d.stopBot(b); await b.click('.go'); await a.waitForFunction(() => [...document.querySelectorAll('.sum b')].every(x => x.textContent === '0')); check(true, 'Generala: a new game starts for both')
+  // A 1 that lands on 1 used to look as if it had not been rolled.
+  const who = await a.$('.turn.mine') ? a : b, seen = await who.evaluate(async () => {
+    const real = Math.random, go = document.querySelector('.go'), die = document.querySelector('.die'), dots = () => die.querySelectorAll('circle').length, wait = ms => new Promise(r => setTimeout(r, ms))
+    Math.random = () => 0; go.click(); await wait(600); const before = dots(), during = new Set()
+    const o = new MutationObserver(() => during.add(dots())); o.observe(die, { childList: true })
+    go.click(); await wait(120); const turning = getComputedStyle(die).rotate; await wait(500); o.disconnect(); Math.random = real
+    return { before, during: [...during], turning, after: dots(), still: !die.classList.contains('tumble') }
+  })
+  check(seen.before === 1 && seen.after === 1 && seen.during.length >= 5 && !['none', '0deg'].includes(seen.turning) && seen.still, `Generala: a 1 that lands on 1 visibly rolls (${seen.during.join(' ')})`)
   await d.leaveGame(a); await d.leaveGame(b)
 
   await join('shapes'); await a.waitForSelector('.target svg'); await a.waitForTimeout(150); await Promise.all([shot(a, '23-shapes'), shot(b, '24-shapes-small-es')])
