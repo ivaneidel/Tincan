@@ -21,6 +21,8 @@ export interface LinkEvents {
   marks(): void
   /** Data another feature (a game) sent on a named channel. Not saved, not retried. */
   app(channel: string, data: unknown, fast: boolean): void
+  /** Group data, delivered like a message. Runs before it is confirmed and may run twice after a crash. */
+  control?(x: unknown): Promise<void>
 }
 
 export const TIMING = {
@@ -45,7 +47,7 @@ type Wire =
   | { t: 'offer'; to: string; id: string; n: number; sdp: string }
   | { t: 'answer'; to: string; id: string; sdp: string }
   | { t: 'cand'; to: string; id: string; list: RTCIceCandidateInit[] }
-  | { t: 'msg'; seq: number; text: string }
+  | { t: 'msg'; seq: number; text: string; x?: unknown }
   | { t: 'ack'; ack: number }
   | { t: 'app'; ch: string; d: unknown }
   | { t: 'ping'; x: number }
@@ -81,11 +83,14 @@ export class Link {
   private outSeq: number
   private outAck: number
   private inSeq: number
-  private held = new Map<number, string>()
+  private held = new Map<number, { text: string; x?: unknown }>()
   private gapSince = 0
   private nextSend = 0
 
   private lastHello = 0
+  /** Greetings in a row without any sign of the peer. */
+  private unanswered = 0
+  private handedUpTo = 0
   private lastPing = 0
   private lastTick = Date.now()
   private day = -1
@@ -155,10 +160,16 @@ export class Link {
 
   async send(text: string): Promise<Message> {
     const m = await this.store.addOutgoing(this.id, text.slice(0, MAX_TEXT))
-    this.outSeq = m.seq
+    this.added(m.seq)
+    return m
+  }
+  async sendControl(x: unknown): Promise<void> { this.added((await this.store.addOutgoing(this.id, '', x)).seq) }
+
+  /** Something was queued in the store. */
+  added(seq: number) {
+    this.outSeq = Math.max(this.outSeq, seq)
     this.on.marks()
     void this.flush()
-    return m
   }
 
   /** Reliable but not saved: turn-based game state. Uses the relays when there is no direct path. */
@@ -176,6 +187,9 @@ export class Link {
   }
 
   get confirmed() { return this.outAck }
+  /** Everything up to here is confirmed, or at least kept by a relay. A direct line may be dead without knowing it. */
+  get handed() { return Math.max(this.outAck, this.handedUpTo) }
+  get idle() { return this.outAck >= this.outSeq }
 
   get route(): Route {
     if (this.direct) return 'direct'
@@ -190,6 +204,7 @@ export class Link {
   wake(networkChanged: boolean) {
     if (this.stopped) return
     if (networkChanged) this.net++
+    this.unanswered = 0
     this.failures = 0
     this.nextTry = 0
     if (this.direct) this.probe()
@@ -219,8 +234,11 @@ export class Link {
   }
   private hello(re = false) {
     this.lastHello = Date.now()
+    this.unanswered++
     if (this.bus.connected) void this.post(this.greeting(re))
   }
+  /** Someone who is away greets us on return, so keep asking less and less. Relays punish chatter. */
+  private get helloEvery() { return this.time.hello * 2 ** Math.max(0, Math.min(4, this.unanswered - 3)) }
   private helloSoon() {
     this.helloTimer ??= setTimeout(() => { this.helloTimer = undefined; this.hello() }, this.time.settle)
   }
@@ -229,7 +247,7 @@ export class Link {
 
   private receive(msg: Wire, viaDirect: boolean) {
     // Stored messages may be days old, so they say nothing about the peer being there now.
-    if (msg.t !== 'msg' && msg.t !== 'bye') this.peerSeen = Date.now()
+    if (msg.t !== 'msg' && msg.t !== 'bye') { this.peerSeen = Date.now(); this.unanswered = 0 }
     switch (msg.t) {
       case 'hi': return this.onHello(msg, viaDirect)
       case 'bye':
@@ -250,7 +268,7 @@ export class Link {
           if (this.early.size > 4) this.early.delete(this.early.keys().next().value!)
         }
         return
-      case 'msg': return this.onMessage(msg.seq, msg.text)
+      case 'msg': return this.onMessage(msg.seq, msg.text, msg.x)
       case 'ack': return this.onAck(msg.ack)
       case 'app': return this.on.app(msg.ch, msg.d, false)
       case 'ping': this.direct?.send(JSON.stringify({ t: 'pong', x: msg.x } satisfies Wire)); return
@@ -287,15 +305,16 @@ export class Link {
     this.tryDirect()
   }
 
-  private onMessage(seq: number, text: string) {
+  private onMessage(seq: number, text: string, x?: unknown) {
     if (!Number.isSafeInteger(seq) || typeof text !== 'string') return
     this.incoming = this.incoming.then(async () => {
-      if (seq > this.inSeq && this.held.size < 500) this.held.set(seq, text.slice(0, MAX_TEXT))
+      if (seq > this.inSeq && this.held.size < 500) this.held.set(seq, { text: text.slice(0, MAX_TEXT), x })
       for (let next = this.held.get(this.inSeq + 1); next !== undefined; next = this.held.get(this.inSeq + 1)) {
-        const saved = await this.store.addIncoming(this.id, this.inSeq + 1, next)
+        if (next.x !== undefined) await this.on.control?.(next.x)
+        const saved = await this.store.addIncoming(this.id, this.inSeq + 1, next.text, next.x !== undefined)
         this.held.delete(this.inSeq + 1)
         this.inSeq++
-        if (saved) this.on.message(saved)
+        if (saved && next.x === undefined) this.on.message(saved)
       }
       // Confirm duplicates too: a repeat means the sender missed the last confirmation.
       this.ackTimer ??= setTimeout(() => {
@@ -311,9 +330,10 @@ export class Link {
     ack = Math.min(ack, this.outSeq)
     if (ack >= this.outSeq) this.gapSince = 0
     if (ack <= this.outAck) return
+    const before = this.outAck
     this.outAck = ack
     if (this.gapSince) this.gapSince = Date.now()
-    void this.store.patch(this.id, c => { c.outAck = Math.max(c.outAck, ack) }).then(() => this.on.marks())
+    void this.store.patch(this.id, c => { c.outAck = Math.max(c.outAck, ack) }).then(() => this.store.dropConfirmed(this.id, before + 1, ack)).then(() => this.on.marks())
   }
 
   // ── Outgoing ─────────────────────────────────────────────
@@ -327,14 +347,16 @@ export class Link {
         const conn = this.direct
         if (conn) {
           for (const m of await this.store.outgoingAfter(this.id, Math.max(this.outAck, conn.sentUpTo))) {
-            if (!conn.send(JSON.stringify({ t: 'msg', seq: m.seq, text: m.text } satisfies Wire))) break
+            if (!conn.send(JSON.stringify({ t: 'msg', seq: m.seq, text: m.text, x: m.x } satisfies Wire))) break
             conn.sentUpTo = m.seq
           }
         } else if (this.bus.connected) {
           for (const m of await this.store.outgoingAfter(this.id, this.outAck)) {
             if (this.direct || this.stopped) { this.flushAgain = !this.stopped; break }
+            if (m.relayed) this.handedUpTo = Math.max(this.handedUpTo, m.seq)
             if ((m.relayed && !repeat) || m.seq <= this.outAck) continue
-            if (!await this.post({ t: 'msg', seq: m.seq, text: m.text }, true)) break
+            if (!await this.post({ t: 'msg', seq: m.seq, text: m.text, x: m.x }, true)) break
+            this.handedUpTo = Math.max(this.handedUpTo, m.seq)
             await this.store.markRelayed(this.id, m.seq)
             this.on.marks()
           }
@@ -436,7 +458,7 @@ export class Link {
     }
     if (this.attempt && now - this.attempt.born > this.time.attempt) this.attempt.close()
     if (!this.direct) {
-      if (now - this.lastHello > this.time.hello) this.hello()
+      if (now - this.lastHello > this.helloEvery) this.hello()
       this.tryDirect()
     }
     if (this.outAck < this.outSeq && !this.direct && now > this.nextSend) {

@@ -12,7 +12,7 @@ const check = (ok, what) => { log((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t
 const same = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), what + (JSON.stringify(a) === JSON.stringify(b) ? '' : `: got ${JSON.stringify(a)}`))
 
 function carrier(x, type) {
-  const n = x === 'A' ? 1 : 2, nat = 'nat' + x, phone = 'phone' + x, ext = `198.51.100.${n}0`
+  const n = 'ABCDEF'.indexOf(x) + 1, nat = 'nat' + x, phone = 'phone' + x, ext = `198.51.100.${n}0`
   for (const s of [nat, phone]) { sh(`ip netns add ${s}`); ns(s, 'ip link set lo up') }
   sh(`ip link add ext${x} netns ${nat} type veth peer name up${x} netns inet`)
   sh(`ip link add int${x} netns ${nat} type veth peer name cell netns ${phone}`)
@@ -52,6 +52,7 @@ function child(space, file, arg) {
 const [name] = process.argv.slice(2)
 const [typeA, typeB] = { strict: ['strict', 'strict'], mixed: ['easy', 'strict'], noudp: ['noudp', 'easy'] }[name] ?? ['easy', 'easy']
 let a, b, infra
+const extra = []
 try {
   sh('ip netns add inet'); ns('inet', 'ip link set lo up'); ns('inet', 'ip link add br0 type bridge'); ns('inet', 'ip addr add 198.51.100.1/24 dev br0'); ns('inet', 'ip link set br0 up')
   carrier('A', typeA); carrier('B', typeB)
@@ -81,7 +82,37 @@ try {
     same((await a.do('heard')).slice(-3), [0, 1, 2].map(i => `${tag}-b${i}`), `${tag}: A got B's messages in order`)
   }
 
-  if (typeA === 'easy' && typeB === 'easy') {
+  if (name === 'group') {
+    // Ana also knows Caro and Dani, but Beto, Caro and Dani have never met. Dani's carrier is strict.
+    const more = {}
+    for (const [x, who, type] of [['C', 'Caro', 'easy'], ['D', 'Dani', 'strict']]) {
+      carrier(x, type)
+      const p = child('phone' + x, '/work/lab/phone.mjs', JSON.stringify({ name: who, ...net })); extra.push(p); more[who] = p; await p.ready
+      await a.do('home'); const l = await a.do('invite'); await p.do('goto', 'about:blank'); await p.do('goto', l); await p.do('click', '.btn.primary'); await p.do('wait', '.composer')
+    }
+    const c = more.Caro, d = more.Dani, all = [a, b, c, d], each = (f, ...x) => Promise.all(all.map(p => p.do(f, ...x)))
+    await a.do('makeGroup', 'Asado'); await Promise.all([b, c, d].map(p => p.do('joinGroup'))); await each('waitAll', 4); log('ok    all four see each other')
+    const start = Date.now()
+    for (;;) { const m = await c.do('members'); if (m.find(x => x.name === 'Beto').about.startsWith('Connected directly')) break; if (Date.now() - start > 25_000) throw new Error('Beto and Caro never connected directly'); await sleep(300) }
+    log('ok    Beto and Caro, introduced by Ana, have a direct line')
+    const cm = await c.do('members'), bm = await b.do('members'), dm = await d.do('members')
+    same(bm.find(x => x.name === 'Caro').code, cm.find(x => x.name === 'Beto').code, 'their safety codes match')
+    check(dm.filter(x => x.code).every(x => !x.about.includes('directly')), 'Dani, behind the strict carrier, reaches everyone through relays')
+    for (const [i, p] of all.entries()) await p.do('say', 'hi from ' + i)
+    for (const p of all) await p.do('waitHeard', 3); await each('waitDelivered'); log('ok    everyone has everything')
+    await c.do('goto', 'about:blank'); await b.do('waitAll', 3, 4); await d.do('say', 'Caro will miss this'); await b.do('say', 'and this'); await b.do('waitHeard', 4)
+    await c.do('goto', 'http://localhost:8000/'); await c.do('openGroup'); await c.do('waitHeard', 5); log('ok    Caro returns and catches up'); await each('waitDelivered'); await each('waitAll', 4)
+
+    const posts = await infra.do('posts'), t = Date.now()
+    await each('openGame', 'generala'); await a.do('waitText', '.turn', 'Dani'); await a.do('waitText', '.turn', 'Beto'); await a.do('waitText', '.turn', 'Caro'); await a.do('go')
+    await each('botGenerala', 250); await each('waitFilled', 8); await each('stopBot'); await sleep(4000)
+    const cards = await each('card'), sums = cards.map(x => [...x.sum].sort((p, q) => p - q).join())
+    check(sums.every(s => s === sums[0]) && cards[0].sum.length === 4, `Generala for four, equal on every phone (${sums[0]})`)
+    log(`      relay posts during it: ${(((await infra.do('posts')) - posts) / ((Date.now() - t) / 1000)).toFixed(1)} a second from all phones`)
+    await each('leaveGame'); await each('openGame', 'shapes'); await a.do('waitText', '.note', 'Dani'); await a.do('waitText', '.note', 'Beto'); await a.do('waitText', '.note', 'Caro'); await a.do('click', '.ask .btn:not([hidden])')
+    await Promise.all([[a, 400], [b, 500], [c, 600], [d, 150]].map(([p, ms]) => p.do('botShapes', ms)))
+    await sleep(13_000); const s = await b.do('chips'); check(s.Dani >= 2 && s.Ana === 0 && s.You === 0, `Shapes: the quickest wins even though only relays reach them (${JSON.stringify(s)})`)
+  } else if (typeA === 'easy' && typeB === 'easy') {
     const s = Date.now(); await both('waitRoute', 'direct'); log(`direct line up ${((Date.now() - s) / 1000).toFixed(1)}s after pairing`)
     await talk('hello', 0, 0)
     const d = await a.do('details'); log('details: ' + JSON.stringify(d))
@@ -163,10 +194,10 @@ try {
     same((await b.do('heard')).slice(-3), [0, 1, 2].map(i => `while-away${i}`), 'B reopens and has them, in order')
     await a.do('waitDelivered'); await both('waitRoute', 'direct'); log('delivered marks and the direct line are back')
   }
-  same([...await a.do('errors'), ...await b.do('errors')], [], 'no page errors')
+  same((await Promise.all([a, b, ...extra].map(p => p.do('errors')))).flat(), [], 'no page errors')
   console.log(`PASS ${name}`)
 } catch (e) {
   console.log(`FAILED ${name}: ${e.message}`)
   try { log('routes: ' + await Promise.all([a.do('route'), b.do('route')])) } catch { /* not that far */ }
   process.exitCode = 1
-} finally { a?.kill(); b?.kill(); infra?.kill(); process.exit() }
+} finally { a?.kill(); b?.kill(); extra.forEach(p => p.kill()); infra?.kill(); process.exit() }

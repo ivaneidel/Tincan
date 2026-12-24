@@ -1,5 +1,4 @@
-import type { Role } from '../net/crypto'
-import type { Rules } from './sync'
+import { readPlayers, type Rules } from './sync'
 
 /** 100 x 100 drawings that stay distinct when tilted. */
 export const SHAPES: string[] = [
@@ -26,10 +25,14 @@ const BEATEN = -1
 
 export interface Shapes {
   g: number
-  /** One column of times per player. Each phone only ever adds to its own, so there is nothing to argue about. */
-  log: [number[], number[]]
+  players: string[]
+  /** One column of times per seat. Each phone only ever adds to its own, so there is nothing to argue about. */
+  log: number[][]
+  /** Rounds closed without waiting any longer for people who left. */
+  done: number
 }
-export const noShapes: Shapes = { g: 0, log: [[], []] }
+export const noShapes: Shapes = { g: 0, players: [], log: [], done: 0 }
+export const newShapes = (g: number, players: string[]): Shapes => ({ g, players, log: players.map(() => []), done: 0 })
 
 export interface Board { cells: { shape: number; tilt: number; color: number }[]; target: number; delay: number }
 /** Both phones build the same board from the game and round numbers. */
@@ -50,31 +53,35 @@ export function board(g: number, round: number): Board {
   }
 }
 
-/** Winner of a round: a player, 'tie', or null while someone's time is missing. */
-export function winnerOf(s: Shapes, round: number): Role | 'tie' | null {
-  const [a, b] = [s.log[0][round], s.log[1][round]]
-  if (a === undefined || b === undefined) return null
-  if (a === b) return 'tie'
-  return a === BEATEN ? 1 : b === BEATEN ? 0 : a < b ? 0 : 1
+export const settled = (s: Shapes, round: number) => round < s.done || s.log.every(l => l.length > round)
+
+/** Winner of a round: a seat, 'tie', or null while a time is still missing. */
+export function winnerOf(s: Shapes, round: number): number | 'tie' | null {
+  if (!settled(s, round)) return null
+  const times = s.log.map(l => l[round] ?? BEATEN).map(v => (v === BEATEN ? Infinity : v)), best = Math.min(...times)
+  return best === Infinity || times.filter(v => v === best).length > 1 ? 'tie' : times.indexOf(best)
 }
-export function scoreOf(s: Shapes): [number, number] {
-  const score: [number, number] = [0, 0]
-  for (let i = 0; i < Math.min(s.log[0].length, s.log[1].length); i++) { const w = winnerOf(s, i); if (w !== null && w !== 'tie') score[w]++ }
+export function scoreOf(s: Shapes): number[] {
+  const score = s.log.map(() => 0)
+  for (let i = 0; i < Math.max(0, ...s.log.map(l => l.length)); i++) { const w = winnerOf(s, i); if (typeof w === 'number') score[w]++ }
   return score
 }
-export const shapesOver = (s: Shapes) => Math.max(...scoreOf(s)) >= WIN
+export const shapesOver = (s: Shapes) => Math.max(0, ...scoreOf(s)) >= WIN
 
 export const shapesRules: Rules<Shapes> = {
-  merge: (a, b) => (b.g !== a.g ? (b.g > a.g ? b : a) : { g: a.g, log: [0, 1].map(i => (b.log[i].length > a.log[i].length ? b.log[i] : a.log[i])) as Shapes['log'] }),
-  digest: s => `${s.g}.${s.log[0].length}.${s.log[1].length}`,
+  merge: (a, b) => (b.g !== a.g ? (b.g > a.g ? b : a) : { ...a, done: Math.max(a.done, b.done), log: a.log.map((l, i) => ((b.log[i]?.length ?? 0) > l.length ? b.log[i] : l)) }),
+  digest: s => `${s.g}.${s.log.map(l => l.length).join('-')}.${s.done}`,
   read(raw) {
     const s = raw as Shapes
-    const fine = s && Number.isSafeInteger(s.g) && s.g >= 0 && s.log?.length === 2 && s.log.every(l => Array.isArray(l) && l.length < 500 && l.every(v => v === BEATEN || (Number.isFinite(v) && v >= 0)))
-    return fine ? { g: s.g, log: s.log } : null
+    if (s?.g === 0) return noShapes
+    const players = readPlayers(s?.players, s?.log?.length ?? 0), done = s?.done ?? 0
+    const fine = s && players && players.length > 1 && Number.isSafeInteger(s.g) && s.g > 0 && Number.isSafeInteger(done) && done >= 0 && done < 500
+      && s.log.every(l => Array.isArray(l) && l.length < 500 && l.every(v => v === BEATEN || (Number.isFinite(v) && v >= 0)))
+    return fine ? { g: s.g, players: players!, log: s.log, done } : null
   },
 }
 
-export type Phase = 'waiting' | 'result' | 'ready' | 'live' | 'over'
+export type Phase = 'waiting' | 'result' | 'ready' | 'live' | 'over' | 'watching'
 
 /** One player's side: when to show a board, and how long they took. */
 export class ShapesPlayer {
@@ -84,26 +91,31 @@ export class ShapesPlayer {
   private shownAt = 0
   private round = -1
   private game = -1
-  constructor(readonly me: Role) {}
+  constructor(readonly id: string) {}
 
-  /** Returns a new state when this player's round was decided by the clock. */
-  step(s: Shapes, here: boolean, now: number): Shapes | null {
-    const mine = s.log[this.me], theirs = s.log[this.me === 0 ? 1 : 0], round = mine.length
+  /** Returns a new state when something was decided by the clock or by someone's absence. */
+  step(s: Shapes, here: (id: string) => boolean, now: number): Shapes | null {
+    const me = s.players.indexOf(this.id)
     if (s.g !== this.game) { this.game = s.g; this.round = -1; this.phase = 'waiting' }
     if (s.g === 0) return null
     if (shapesOver(s)) { this.phase = 'over'; return null }
+    if (me < 0) { this.phase = 'watching'; return null }
     if (this.phase === 'over') this.phase = 'waiting'
+    const round = s.log[me].length, company = s.players.some((p, i) => i !== me && here(p))
+    // The others went on without us; those rounds are lost.
+    if (s.done > round) { this.phase = 'waiting'; return this.write(s, me, Array(s.done - round).fill(BEATEN)) }
     if (this.phase === 'live') {
-      const best = theirs[round]
-      if (best !== undefined && best !== BEATEN && this.elapsed(now) > best) return this.finish(s, BEATEN, now)
-      return null
+      const best = Math.min(...s.log.map(l => l[round] ?? BEATEN).filter(v => v !== BEATEN))
+      return this.elapsed(now) > best ? this.finish(s, me, BEATEN, now) : null
     }
-    if (this.phase === 'result' && now - this.since < 1900) return null
-    // Start only once the other has finished the previous round; from there each phone runs its own clock.
-    if (this.phase !== 'ready') {
-      if (!here || theirs.length < round) { this.phase = theirs.length < round && this.phase === 'result' ? 'result' : 'waiting'; return null }
-      this.phase = 'ready'; this.since = now; this.round = round; this.penalty = 0
+    if (this.phase === 'ready' || (this.phase === 'result' && now - this.since < 1900)) return null
+    if (round > 0 && !settled(s, round - 1)) {
+      const missing = s.players.filter((_, i) => s.log[i].length < round)
+      return company && !missing.some(here) ? { ...s, done: round } : null
     }
+    // Everyone has finished the previous round; from here each phone runs its own clock.
+    if (!company) { this.phase = 'waiting'; return null }
+    this.phase = 'ready'; this.since = now; this.round = round; this.penalty = 0
     return null
   }
   get current() { return this.round }
@@ -115,12 +127,13 @@ export class ShapesPlayer {
   tap(s: Shapes, cell: number, at: number): Shapes | 'wrong' | null {
     if (this.phase !== 'live') return null
     if (cell !== board(s.g, this.round).target) { this.penalty += PENALTY; return 'wrong' }
-    return this.finish(s, Math.max(0, Math.round(this.elapsed(at) * 10) / 10), at)
+    return this.finish(s, s.players.indexOf(this.id), Math.max(0, Math.round(this.elapsed(at) * 10) / 10), at)
   }
-  private finish(s: Shapes, time: number, now: number): Shapes {
+  private finish(s: Shapes, me: number, time: number, now: number): Shapes {
     this.phase = 'result'; this.since = now
-    const log = [...s.log] as Shapes['log']
-    log[this.me] = [...log[this.me], time]
-    return { g: s.g, log }
+    return this.write(s, me, [time])
+  }
+  private write(s: Shapes, me: number, times: number[]): Shapes {
+    return { ...s, log: s.log.map((l, i) => (i === me ? [...l, ...times] : l)) }
   }
 }

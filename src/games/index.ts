@@ -12,10 +12,12 @@ export interface Game {
   open(o: Table): GameScreen
   /** How long after its last packet the other person still counts as waiting in the game. */
   linger: number
+  /** Can be played by a group. */
+  group: boolean
 }
 /** The key is also the channel name on the link. */
 export const GAMES: Record<string, Game> = {
-  generala: { title: 'generala', about: 'generalaAbout', icon: Dices, open: generalaScreen, linger: 25_000 },
-  shapes: { title: 'shapes', about: 'shapesAbout', icon: Shapes, open: shapesScreen, linger: 25_000 },
-  pong: { title: 'pong', about: 'pongAbout', icon: Joystick, open: pongScreen, linger: 1500 },
+  generala: { title: 'generala', about: 'generalaAbout', icon: Dices, open: generalaScreen, linger: 25_000, group: true },
+  shapes: { title: 'shapes', about: 'shapesAbout', icon: Shapes, open: shapesScreen, linger: 25_000, group: true },
+  pong: { title: 'pong', about: 'pongAbout', icon: Joystick, open: pongScreen, linger: 1500, group: false },
 }

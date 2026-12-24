@@ -1,26 +1,29 @@
 import { describe, expect, test } from 'vitest'
-import { CATS, choose, generalaRules, hold, isOver, newGame, nothing, option, points, roll, total, type Card, type Generala } from '../src/games/generala-core'
-import { board, CELLS, noShapes, scoreOf, SHAPES, shapesOver, ShapesPlayer, shapesRules, WIN, winnerOf, type Shapes } from '../src/games/shapes-core'
+import { CATS, choose, emptyCard, generalaRules, hold, skip, isOver, newGame, nothing, option, points, roll, total, type Card, type Generala } from '../src/games/generala-core'
+import { board, CELLS, newShapes, noShapes, scoreOf, SHAPES, shapesOver, ShapesPlayer, shapesRules, WIN, winnerOf, type Shapes } from '../src/games/shapes-core'
 import { Synced, type Rules } from '../src/games/sync'
 
 const rng = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32 }
-const blank = nothing.cards[0]
+const blank = emptyCard()
+const NAMES = ['0', '1', '2', '3', '4', '5']
 
-/** Two synced states over a line with delay, loss and repeats, in virtual time. */
-class Pair<T> {
-  now = 0; wire: { at: number; to: number; m: string }[] = []; ends: [Synced<T>, Synced<T>]; posts = 0
-  constructor(start: T, rules: Rules<T>, private net = { delay: 60, jitter: 100, loss: 0.25 }, private random = rng(5)) {
-    this.ends = [0, 1].map(i => new Synced(start, rules, m => {
+/** Synced states on N phones over lines with delay, loss and repeats, in virtual time. */
+class Room<T> {
+  now = 0; wire: { at: number; from: string; to: number; m: string }[] = []; ends: Synced<T>[]; posts = 0; away = new Set<number>()
+  constructor(size: number, start: T, rules: Rules<T>, private net = { delay: 60, jitter: 100, loss: 0.25 }, private random = rng(5)) {
+    const ids = NAMES.slice(0, size)
+    this.ends = ids.map((me, i) => new Synced(start, rules, { others: () => ids.filter(x => x !== me), relayed: () => false, send: (to, m) => {
+      if (this.away.has(i)) return
       this.posts++
-      for (let k = this.random() < 0.2 ? 2 : 1; k > 0; k--) if (this.random() >= this.net.loss) this.wire.push({ at: this.now + this.net.delay + this.random() * this.net.jitter, to: 1 - i, m: JSON.stringify(m) })
-    }, () => {})) as any
+      for (let k = this.random() < 0.2 ? 2 : 1; k > 0; k--) if (this.random() >= this.net.loss) this.wire.push({ at: this.now + this.net.delay + this.random() * this.net.jitter, from: me, to: ids.indexOf(to), m: JSON.stringify(m) })
+    } }, () => {}))
   }
   run(ms: number, each?: () => void) {
     for (const end = this.now + ms; this.now < end;) {
       this.now += 10
       const due = this.wire.filter(w => w.at <= this.now); this.wire = this.wire.filter(w => w.at > this.now)
-      for (const w of due) this.ends[w.to].receive(JSON.parse(w.m), this.now)
-      if (this.now % 100 === 0) this.ends.forEach(e => e.tick(this.now))
+      for (const w of due) if (!this.away.has(w.to)) this.ends[w.to].receive(w.from, JSON.parse(w.m), this.now)
+      if (this.now % 100 === 0) this.ends.forEach((e, i) => { if (!this.away.has(i)) e.tick(this.now) })
       each?.()
     }
   }
@@ -37,32 +40,43 @@ describe('Generala', () => {
     expect([p('double', [5, 5, 5, 5, 5]), p('double', [5, 5, 5, 5, 5], 3, { ...blank, generala: 50 })]).toEqual([0, 100])
   })
   test('crossing out is only allowed after the third roll, and held dice stay', () => {
-    let s = roll(newGame(1, 0), () => 0)
+    let s = roll(newGame(1, ['0', '1'], 0), () => 0)
     expect(s.dice).toEqual([1, 1, 1, 1, 1]); expect([option(s, 'twos'), option(s, 'generala')]).toEqual([null, 60])
     expect(choose(s, 'twos')).toBe(s)
     s = roll(hold(hold(s, 0), 1), () => 0.99); expect(s.dice).toEqual([1, 1, 6, 6, 6])
     s = roll(s, () => 0.5); expect(s.dice).toEqual([1, 1, 4, 4, 4]); expect(roll(s)).toBe(s); expect(option(s, 'twos')).toBe(0)
     s = choose(s, 'twos'); expect([s.turn, s.roll, s.cards[0].twos]).toEqual([1, 0, 0]); expect(s.held).not.toContain(true)
   })
-  test('a whole game stays equal on both phones over a bad line', () => {
-    const random = rng(11), t = new Pair<Generala>(nothing, generalaRules)
-    t.ends[0].set(newGame(1, 1), 0)
-    let moves = 0
-    t.run(400_000, () => {
+  for (const size of [2, 4, 6]) test(`a whole game of ${size} stays equal on every phone over bad lines`, () => {
+    const random = rng(11), t = new Room<Generala>(size, nothing, generalaRules)
+    t.ends[0].set(newGame(1, NAMES.slice(0, size), 1), 0)
+    t.run(900_000, () => {
       if (t.now % 300) return
-      for (const i of [0, 1] as const) {
-        const e = t.ends[i], s = e.state
-        if (s.g === 0 || s.turn !== i || isOver(s)) continue
+      t.ends.forEach((e, i) => {
+        // From minute 1, player 0 is gone and whoever notices skips them.
+        if (size > 2 && t.now > 60_000) t.away.add(0)
+        const s = e.state
+        if (t.away.has(i) || s.g === 0 || isOver(s)) return
+        if (s.turn !== i) { if (t.away.has(s.turn) && !e.present(String(s.turn), t.now)) e.set(skip(s), t.now); return }
         const cats = CATS.filter(c => option(s, c) !== null), next = s.roll === 3 || (cats.length && random() < 0.3) ? choose(s, cats[Math.floor(random() * cats.length)]) : random() < 0.4 ? hold(s, Math.floor(random() * 5)) : roll(s, random)
-        if (next !== s) { e.set(next, t.now); moves++ }
-      }
+        if (next !== s) e.set(next, t.now)
+      })
     })
-    const [a, b] = t.ends.map(e => e.state)
-    expect(isOver(a)).toBe(true); expect(a).toEqual(b); expect(moves).toBeGreaterThan(44); expect(total(a.cards[0])).toBeGreaterThan(0)
+    t.away.clear(); t.run(20_000)
+    const states = t.ends.map(e => e.state)
+    expect(isOver(states[0])).toBe(true); for (const s of states) expect(s).toEqual(states[0]); expect(total(states[0].cards[1])).toBeGreaterThan(0)
+  })
+  test('two different moves with one number end up as one, on every phone', () => {
+    const s = roll(newGame(1, ['0', '1', '2'], 0)), x = skip(s), y = roll(s, () => 0.3)
+    expect(x.n).toBe(y.n); expect(generalaRules.digest(x)).not.toBe(generalaRules.digest(y)); expect(generalaRules.merge(x, y)).toBe(generalaRules.merge(y, x))
+  })
+  test('a game saved by the previous version still opens', () => {
+    const { players, ...old } = newGame(1, ['0', '1'], 0); expect(players.length).toBe(2); expect(generalaRules.read(old)).toEqual(newGame(1, ['0', '1'], 0))
+    expect(shapesRules.read({ g: 5, log: [[1], [2]] })).toEqual({ g: 5, players: ['0', '1'], log: [[1], [2]], done: 0 })
   })
   test('garbage is not a state', () => {
-    for (const x of [null, 1, {}, { ...newGame(1, 0), dice: [1, 2, 3, 4, 9] }, { ...newGame(1, 0), cards: [{}, {}] }, { ...newGame(1, 0), turn: 2 }]) expect(generalaRules.read(x)).toBeNull()
-    expect(generalaRules.read(JSON.parse(JSON.stringify(newGame(1, 0))))).toEqual(newGame(1, 0))
+    for (const x of [null, 1, {}, { ...newGame(1, ['0', '1'], 0), dice: [1, 2, 3, 4, 9] }, { ...newGame(1, ['0', '1'], 0), cards: [{}, {}] }, { ...newGame(1, ['0', '1'], 0), turn: 2 }]) expect(generalaRules.read(x)).toBeNull()
+    expect(generalaRules.read(JSON.parse(JSON.stringify(newGame(1, ['0', '1'], 0))))).toEqual(newGame(1, ['0', '1'], 0))
   })
 })
 
@@ -75,41 +89,50 @@ describe('Shapes', () => {
     expect(board(5, 0)).not.toEqual(board(5, 1)); expect(board(5, 0)).not.toEqual(board(6, 0))
   })
   /** Bots that take a fixed time from when their own screen shows the board. */
-  function play(speed: [number, number], net: { delay: number; jitter: number; loss: number }) {
-    const t = new Pair<Shapes>(noShapes, shapesRules, net), pl = [new ShapesPlayer(0), new ShapesPlayer(1)], plan = [0, 0]
-    t.ends[0].set({ g: 77, log: [[], []] }, 0)
-    t.run(300_000, () => { for (const i of [0, 1]) {
-      const e = t.ends[i], me = pl[i], n = me.step(e.state, e.present(t.now), t.now)
+  function play(speed: number[], net: { delay: number; jitter: number; loss: number }, event?: (t: Room<Shapes>) => void) {
+    const t = new Room<Shapes>(speed.length, noShapes, shapesRules, net), pl = speed.map((_, i) => new ShapesPlayer(String(i))), plan = speed.map(() => 0)
+    t.ends[0].set(newShapes(77, NAMES.slice(0, speed.length)), 0)
+    t.run(400_000, () => { event?.(t); speed.forEach((ms, i) => {
+      if (t.away.has(i)) return
+      const e = t.ends[i], me = pl[i], n = me.step(e.state, id => e.present(id, t.now), t.now)
       if (n) e.set(n, t.now)
-      if (me.due(e.state, t.now)) { me.shown(t.now); plan[i] = t.now + speed[i] }
+      if (me.due(e.state, t.now)) { me.shown(t.now); plan[i] = t.now + ms }
       if (me.phase === 'live' && t.now >= plan[i]) { const r = me.tap(e.state, board(e.state.g, me.current).target, t.now); if (r && r !== 'wrong') e.set(r, t.now) }
-    } })
-    expect(t.ends[0].state).toEqual(t.ends[1].state); expect(shapesOver(t.ends[0].state)).toBe(true)
+    }) })
+    for (const e of t.ends) expect(e.state).toEqual(t.ends[0].state); expect(shapesOver(t.ends[0].state)).toBe(true)
     return scoreOf(t.ends[0].state)
   }
   test('the quicker player wins every round, however bad the line', () => {
     for (const net of [{ delay: 5, jitter: 0, loss: 0 }, { delay: 60, jitter: 100, loss: 0.25 }, { delay: 900, jitter: 600, loss: 0.2 }]) {
       expect(play([400, 480], net)).toEqual([WIN, 0]); expect(play([700, 650], net)).toEqual([0, WIN])
+      expect(play([700, 650, 420, 500], net)).toEqual([0, 0, WIN, 0])
     }
+    expect(play([900, 800, 700, 600, 500, 510], { delay: 60, jitter: 100, loss: 0.25 })).toEqual([0, 0, 0, 0, WIN, 0])
+  })
+  test('the game goes on when the best player walks out, and they can come back', () => {
+    const net = { delay: 60, jitter: 60, loss: 0.1 }
+    const s = play([500, 300, 600], net, t => { if (t.now === 9000) t.away.add(1); if (t.now === 40_000) t.away.delete(1) })
+    expect(Math.max(...s)).toBe(WIN); expect(s[0]).toBeGreaterThan(0); expect(s[1]).toBeGreaterThan(0)
   })
   test('a wrong tap costs a second', () => {
-    const s: Shapes = { g: 9, log: [[], []] }, me = new ShapesPlayer(0), right = board(9, 0).target
-    me.step(s, true, 0); expect(me.due(s, 100)).toBe(false); expect(me.due(s, 3000)).toBe(true); expect(me.tap(s, right, 3000)).toBeNull()
+    const s = newShapes(9, ['0', '1']), me = new ShapesPlayer('0'), right = board(9, 0).target
+    me.step(s, () => true, 0); expect(me.due(s, 100)).toBe(false); expect(me.due(s, 3000)).toBe(true); expect(me.tap(s, right, 3000)).toBeNull()
     me.shown(3000); expect(me.tap(s, (right + 1) % CELLS, 3100)).toBe('wrong')
-    expect(me.tap(s, right, 3400)).toEqual({ g: 9, log: [[1400], []] })
+    expect(me.tap(s, right, 3400)).toMatchObject({ g: 9, log: [[1400], []] })
   })
   test('ties score nothing, and missing times decide nothing', () => {
-    const s: Shapes = { g: 1, log: [[300, 200, -1, 5], [300, 250, 400]] }
+    const s: Shapes = { ...newShapes(1, ['0', '1']), log: [[300, 200, -1, 5], [300, 250, 400]] }
     expect([0, 1, 2, 3].map(i => winnerOf(s, i))).toEqual(['tie', 0, 1, null]); expect(scoreOf(s)).toEqual([1, 1])
   })
-  test('after a reload the other phone gives your times back', () => {
-    expect(shapesRules.merge(noShapes, { g: 4, log: [[1, 2], [3]] })).toEqual({ g: 4, log: [[1, 2], [3]] })
-    expect(shapesRules.merge({ g: 4, log: [[1], [3, 4]] }, { g: 4, log: [[1, 2], [3]] })).toEqual({ g: 4, log: [[1, 2], [3, 4]] })
+  test('after a reload the others give your times back', () => {
+    const at = (log: number[][], done = 0): Shapes => ({ ...newShapes(4, ['0', '1']), log, done })
+    expect(shapesRules.merge(noShapes, at([[1, 2], [3]]))).toEqual(at([[1, 2], [3]]))
+    expect(shapesRules.merge(at([[1], [3, 4]]), at([[1, 2], [3]], 1))).toEqual(at([[1, 2], [3, 4]], 1))
   })
 })
 
-test('an idle pair stays quiet, and leaving is noticed', () => {
-  const t = new Pair<Shapes>({ g: 1, log: [[], []] }, shapesRules, { delay: 20, jitter: 0, loss: 0 })
+test('an idle table stays quiet, and leaving is noticed', () => {
+  const t = new Room<Shapes>(2, newShapes(1, ['0', '1']), shapesRules, { delay: 20, jitter: 0, loss: 0 })
   t.run(3000); const before = t.posts; t.run(40_000); expect(t.posts - before).toBeLessThanOrEqual(22)
-  expect(t.ends[0].present(t.now)).toBe(true); t.ends[1].leave(); t.run(100); expect(t.ends[0].present(t.now)).toBe(false)
+  expect(t.ends[0].present('1', t.now)).toBe(true); t.ends[1].leave(); t.run(100); expect(t.ends[0].present('1', t.now)).toBe(false)
 })

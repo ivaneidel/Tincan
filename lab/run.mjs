@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('..', import.meta.url))
-const all = ['easy', 'strict', 'mixed', 'noudp', 'handover', 'tunnel', 'norelay', 'closed', 'pong']
+const all = ['group', 'easy', 'strict', 'mixed', 'noudp', 'handover', 'tunnel', 'norelay', 'closed', 'pong']
 const queue = process.argv.length > 2 ? process.argv.slice(2) : [...all]
 let failed = 0
 const one = name => new Promise(done => {

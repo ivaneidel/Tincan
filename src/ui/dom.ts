@@ -15,8 +15,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<s
 export function icon(node: IconNode, size = 22) {
   return createElement(node, { width: size, height: size, 'stroke-width': 1.9, 'aria-hidden': 'true' })
 }
-export const iconButton = (node: IconNode, label: string, onclick: () => void) =>
-  h('button', { className: 'icon-btn', type: 'button', 'aria-label': label, title: label, onclick }, icon(node))
+/** `act` is a stable name for tests, whatever the language. */
+export const iconButton = (node: IconNode, label: string, onclick: () => void, act = '') =>
+  h('button', { className: 'icon-btn ' + act, type: 'button', 'aria-label': label, title: label, onclick }, icon(node))
 
 /** The string between two cans: taut when direct, sagging through relays, cut when nobody is there. */
 export function line(route: string, trying: boolean) {

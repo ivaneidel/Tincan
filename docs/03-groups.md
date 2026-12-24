@@ -1,6 +1,8 @@
 # Groups: evaluation
 
-2026-12-23. Not implemented. **Verdict: feasible with no server of ours, and worth doing for up to about 6 people.** Text, Generala and Shapes carry over well. Pong only does as a different game, and only when everyone has a direct line.
+Written before building it. **Steps 1 and 2 are now built, using way A.** One change: members use a separate key per group, so the creator only passes public keys around.
+
+**Verdict: feasible with no server of ours, and worth doing for up to about 6 people.** Text, Generala and Shapes carry over well. Pong only does as a different game, and only when everyone has a direct line.
 
 ## The main obstacle: introductions
 

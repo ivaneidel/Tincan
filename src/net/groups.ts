@@ -1,0 +1,276 @@
+import { b64, memberKeys, memberRoot, pairId, randomId, unb64 } from './crypto'
+import type { Link, LinkEvents } from './link'
+import { KEEP_DAYS } from './relay'
+import type { Contact, Group, GroupLine, Member, Store } from './store'
+
+export const MAX_GROUP = 6
+export const MAX_NAME = 40
+
+/** Travels between contacts, before someone is a member. */
+type ToContact =
+  | { g: 'invite'; id: string; name: string; by: Member }
+  | { g: 'join'; id: string; pk: string; name: string }
+  | { g: 'no'; id: string }
+/** Travels between members. */
+type ToMember =
+  | { g: 'list'; v: number; name: string; members: Member[] }
+  | { g: 'say'; mid: string; text: string }
+  | { g: 'bye' }
+
+export interface GroupEvents {
+  /** Members, invitations or connection states changed. */
+  changed(group: string): void
+  lines(group: string): void
+  app(group: string, member: string, channel: string, data: unknown): void
+}
+
+const clean = (s: unknown) => String(s ?? '').trim().slice(0, MAX_NAME)
+const validKey = (pk: unknown): pk is string => { try { return typeof pk === 'string' && unb64(pk).length === 32 && b64(unb64(pk)) === pk } catch { return false } }
+
+/**
+ * A group is a list of public keys plus an ordinary link for every pair of members.
+ * Only the creator edits the list. Everything here is delivered in order and can safely run twice.
+ */
+export class Groups {
+  private all = new Map<string, Group>()
+  private links = new Map<string, { link: Link; contact: Contact }>()
+  private lane: Promise<unknown> = Promise.resolve()
+
+  constructor(
+    private store: Store,
+    private open: (c: Contact, on: LinkEvents) => Link,
+    /** Queues something for one of my contacts. */
+    private tell: (contact: string, x: ToContact) => Promise<void>,
+    private on: GroupEvents,
+  ) {}
+
+  async load() {
+    for (const g of await this.store.groups()) this.all.set(g.id, g)
+    for (const c of await this.store.contacts()) {
+      if (!c.group) continue
+      if (!this.all.has(c.group)) { await this.store.removeContact(c.id); continue }
+      this.connect(c)
+      if (c.retired) this.tidy(c.id)
+    }
+  }
+
+  /** Changes run one at a time: two people may answer an invitation at the same moment. */
+  private inTurn<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.lane.then(job)
+    this.lane = run.catch(() => {})
+    return run
+  }
+  create = (name: string, myName: string, contacts: string[]) => this.inTurn(() => this.doCreate(name, myName, contacts))
+  invite = (id: string, contacts: string[]) => this.inTurn(() => this.doInvite(id, contacts))
+  cancelInvite = (id: string, contact: string) => this.inTurn(() => this.doCancel(id, contact))
+  accept = (id: string, myName: string) => this.inTurn(() => this.doAccept(id, myName))
+  decline = (id: string) => this.inTurn(() => this.doDecline(id))
+  say = (id: string, text: string) => this.inTurn(() => this.doSay(id, text))
+  remove = (id: string, pk: string) => this.inTurn(() => this.doRemove(id, pk))
+  leave = (id: string) => this.inTurn(() => this.doLeave(id))
+  read = (id: string) => this.inTurn(() => this.doRead(id))
+  /** Group data that arrived from a contact. */
+  fromContact = (contact: string, raw: unknown) => this.inTurn(() => this.hearContact(contact, raw))
+
+  // ── Looking ──────────────────────────────────────────────
+
+  get(id: string) { return this.all.get(id) }
+  visible() { return [...this.all.values()].filter(g => g.state !== 'left') }
+  isCreator(g: Group) { return !!g.me && g.creator === g.me.pk }
+  others(g: Group) { return g.members.filter(m => m.pk !== g.me?.pk) }
+  linkTo(group: string, pk: string) { for (const l of this.links.values()) if (l.contact.group === group && l.contact.member === pk) return l.link }
+  contactOf(group: string, pk: string) { for (const l of this.links.values()) if (l.contact.group === group && l.contact.member === pk) return l.contact }
+  everyLink() { return [...this.links.values()].map(l => l.link) }
+  room(g: Group) { return MAX_GROUP - g.members.length - g.asked.length }
+
+  /** How far a line of mine has got: members who have it, out of those it went to and who are still here. */
+  progress(line: GroupLine) {
+    const to = Object.entries(line.to ?? {}).flatMap(([id, seq]) => { const l = this.links.get(id); return l && !l.contact.retired ? [{ link: l.link, seq }] : [] })
+    return { total: to.length, delivered: to.filter(x => x.link.confirmed >= x.seq).length, sent: to.every(x => x.link.handed >= x.seq) }
+  }
+
+  // ── Doing ────────────────────────────────────────────────
+
+  private async doCreate(name: string, myName: string, contacts: string[]): Promise<Group> {
+    const me = memberKeys()
+    const g: Group = {
+      id: randomId(16), name: clean(name), v: 1, creator: me.pk, me, members: [{ pk: me.pk, name: clean(myName) }],
+      asked: [], gone: [], state: 'open', unread: 0, lastAt: Date.now(),
+    }
+    await this.save(g)
+    await this.doInvite(g.id, contacts)
+    return g
+  }
+
+  private async doInvite(id: string, contacts: string[]) {
+    const g = this.all.get(id)
+    if (!g || !this.isCreator(g)) return
+    const fresh = contacts.filter(c => !g.asked.includes(c)).slice(0, this.room(g))
+    await this.save({ ...g, asked: [...g.asked, ...fresh] })
+    const by = g.members.find(m => m.pk === g.creator)!
+    for (const c of fresh) await this.tell(c, { g: 'invite', id, name: g.name, by })
+  }
+  private async doCancel(id: string, contact: string) {
+    const g = this.all.get(id)
+    if (g) await this.save({ ...g, asked: g.asked.filter(c => c !== contact) })
+  }
+
+  private async doAccept(id: string, myName: string) {
+    const g = this.all.get(id)
+    if (!g || g.state !== 'invited' || !g.via) return
+    const me = memberKeys()
+    const mine: Group = { ...g, me, state: 'open', v: 0, members: [g.members[0], { pk: me.pk, name: clean(myName) }] }
+    await this.save(mine)
+    await this.meet(mine, g.members[0])
+    await this.tell(g.via, { g: 'join', id, pk: me.pk, name: clean(myName) })
+  }
+  private async doDecline(id: string) {
+    const g = this.all.get(id)
+    if (!g || g.state !== 'invited') return
+    if (g.via) await this.tell(g.via, { g: 'no', id })
+    await this.erase(id)
+  }
+
+  private async doSay(id: string, text: string) {
+    const g = this.all.get(id)
+    if (!g?.me || g.state !== 'open') return
+    const mid = randomId(), to = this.others(g).flatMap(m => this.contactOf(id, m.pk)?.id ?? [])
+    const copies = await this.store.addGroupMessage(
+      { group: id, mid, from: g.me.pk, name: '', text, at: Date.now() }, to, { g: 'say', mid, text } satisfies ToMember)
+    for (const m of copies) this.links.get(m.contact)?.link.added(m.seq)
+    this.on.lines(id)
+  }
+
+  private async doRemove(id: string, pk: string) {
+    const g = this.all.get(id)
+    if (!g || !this.isCreator(g) || pk === g.creator) return
+    await this.publish({ ...g, members: g.members.filter(m => m.pk !== pk), v: g.v + 1 }, pk)
+    await this.retire(id, pk)
+  }
+
+  /** Says goodbye to everyone and disappears once they have all heard it. */
+  private async doLeave(id: string) {
+    const g = this.all.get(id)
+    if (!g) return
+    if (g.state === 'closed' || !this.others(g).length) return this.erase(id)
+    await this.save({ ...g, state: 'left' })
+    for (const m of this.others(g)) {
+      await this.linkTo(id, m.pk)?.sendControl({ g: 'bye' } satisfies ToMember)
+      await this.retire(id, m.pk)
+    }
+  }
+
+  private async doRead(id: string) {
+    const g = this.all.get(id)
+    if (g?.unread) { g.unread = 0; await this.store.patchGroup(id, x => { x.unread = 0 }) }
+  }
+
+  // ── Hearing ──────────────────────────────────────────────
+
+  private async hearContact(contact: string, raw: unknown) {
+    const x = raw as ToContact
+    if (typeof x?.id !== 'string') return
+    const g = this.all.get(x.id)
+    if (x.g === 'invite') {
+      if ((g && g.state !== 'closed') || !validKey(x.by?.pk)) return
+      const by = { pk: x.by.pk, name: clean(x.by.name) }
+      await this.save({ id: x.id, name: clean(x.name), v: 0, creator: by.pk, members: [by], me: null, asked: [], gone: [], state: 'invited', via: contact, unread: 1, lastAt: Date.now() })
+    } else if (g && this.isCreator(g) && g.state === 'open' && g.asked.includes(contact)) {
+      const asked = g.asked.filter(c => c !== contact)
+      if (x.g === 'no') return this.save({ ...g, asked })
+      if (x.g !== 'join' || !validKey(x.pk) || g.members.length >= MAX_GROUP) return
+      const member = { pk: x.pk, name: clean(x.name) }, next = { ...g, asked, v: g.v + 1, members: [...g.members.filter(m => m.pk !== x.pk), member] }
+      await this.meet(next, member)
+      await this.publish(next)
+    }
+  }
+
+  private async fromMember(c: Contact, raw: unknown) {
+    const x = raw as ToMember, g = this.all.get(c.group!)
+    if (!g || g.state !== 'open') return
+    const who = g.members.find(m => m.pk === c.member)
+    if (x?.g === 'say' && typeof x.mid === 'string' && typeof x.text === 'string') {
+      await this.store.addLine({ group: g.id, mid: c.id + x.mid.slice(0, 32), from: c.member!, name: who?.name ?? c.name, text: x.text.slice(0, 4000), at: Date.now() })
+      const saved = (await this.store.groups()).find(s => s.id === g.id)
+      if (saved) { g.unread = saved.unread; g.lastAt = saved.lastAt }
+      this.on.lines(g.id)
+    } else if (x?.g === 'bye') {
+      const members = g.members.filter(m => m.pk !== c.member), gone = [...g.gone, c.member!]
+      if (this.isCreator(g)) await this.publish({ ...g, members, gone, v: g.v + 1 }, c.member)
+      else await this.save({ ...g, members, gone })
+      await this.retire(g.id, c.member!)
+    } else if (x?.g === 'list' && c.member === g.creator && x.v > g.v && Array.isArray(x.members)) await this.adopt(g, x)
+  }
+
+  private async adopt(g: Group, x: Extract<ToMember, { g: 'list' }>) {
+    const members = x.members.filter(m => validKey(m?.pk) && !g.gone.includes(m.pk)).slice(0, MAX_GROUP).map(m => ({ pk: m.pk, name: clean(m.name) }))
+    if (!members.some(m => m.pk === g.me!.pk)) {
+      await this.save({ ...g, v: x.v, state: 'closed' })
+      for (const m of this.others(g)) await this.retire(g.id, m.pk)
+      return
+    }
+    const next = { ...g, v: x.v, name: clean(x.name), members }
+    for (const m of this.others(next)) await this.meet(next, m)
+    for (const m of this.others(g)) if (!members.some(n => n.pk === m.pk)) await this.retire(g.id, m.pk)
+    await this.save(next)
+  }
+
+  // ── Links ────────────────────────────────────────────────
+
+  private async meet(g: Group, m: Member) {
+    if (!g.me || m.pk === g.me.pk || this.linkTo(g.id, m.pk)) return
+    const root = memberRoot(g.me.sk, m.pk, g.id)
+    this.connect(await this.store.addContact({ id: pairId(root), name: m.name, role: g.me.pk < m.pk ? 0 : 1, root, group: g.id, member: m.pk }))
+  }
+
+  private connect(c: Contact) {
+    const group = c.group!
+    const link = this.open(c, {
+      state: () => this.on.changed(group),
+      message: () => {},
+      marks: () => { if (this.links.get(c.id)?.contact.retired) this.tidy(c.id); this.on.lines(group) },
+      app: (channel, data) => { if (this.all.get(group)?.state === 'open') this.on.app(group, c.member!, channel, data) },
+      control: x => this.inTurn(() => this.fromMember(c, x)),
+    })
+    this.links.set(c.id, { link, contact: c })
+    link.start()
+  }
+
+  private async publish(g: Group, extra?: string) {
+    await this.save(g)
+    const list: ToMember = { g: 'list', v: g.v, name: g.name, members: g.members }
+    for (const pk of new Set([...this.others(g).map(m => m.pk), ...(extra ? [extra] : [])])) await this.linkTo(g.id, pk)?.sendControl(list)
+  }
+
+  private async retire(group: string, pk: string) {
+    const c = this.contactOf(group, pk)
+    if (!c || c.retired) return
+    c.retired = Date.now()
+    await this.store.patch(c.id, x => { x.retired = c.retired })
+    this.tidy(c.id)
+  }
+
+  /** Drops a retired link when nothing is pending. The pause lets our own last confirmation go out. */
+  private tidy(id: string) {
+    const l = this.links.get(id)
+    if (!l || !(l.link.idle || Date.now() - l.contact.retired! > KEEP_DAYS * 86_400_000)) return
+    setTimeout(() => this.inTurn(async () => {
+      if (!this.links.delete(id)) return
+      l.link.stop()
+      await this.store.removeContact(id)
+      const g = this.all.get(l.contact.group!)
+      if (g?.state === 'left' && ![...this.links.values()].some(x => x.contact.group === g.id)) await this.erase(g.id)
+    }), 1500)
+  }
+
+  private async save(g: Group) {
+    this.all.set(g.id, g)
+    await this.store.putGroup(g)
+    this.on.changed(g.id)
+  }
+  private async erase(id: string) {
+    this.all.delete(id)
+    await this.store.removeGroup(id)
+    this.on.changed(id)
+  }
+}

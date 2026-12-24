@@ -154,7 +154,7 @@ export function pongScreen(o: Table): GameScreen {
 
   return {
     el,
-    receive: (packet: unknown) => core.receive(packet, performance.now()),
+    receive: (_from: string, packet: unknown) => core.receive(packet, performance.now()),
     stop() {
       cancelAnimationFrame(frame)
       window.removeEventListener('keydown', key)

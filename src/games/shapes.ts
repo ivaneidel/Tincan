@@ -1,24 +1,32 @@
-import { RotateCcw } from 'lucide'
-import type { Role } from '../net/crypto'
+import { Play, RotateCcw } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { t } from '../ui/i18n'
 import { fill, gameBar, type GameScreen, type Table } from './screen'
-import { board, CELLS, noShapes, scoreOf, SHAPES, ShapesPlayer, shapesRules, winnerOf, type Shapes } from './shapes-core'
-import { Synced } from './sync'
+import { board, CELLS, newShapes, noShapes, scoreOf, settled, SHAPES, ShapesPlayer, shapesRules, winnerOf, type Shapes } from './shapes-core'
+import { nextGame, Synced } from './sync'
 
 const draw = (shape: number) => `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${SHAPES[shape]}"/></svg>`
 const secs = (ms: number) => `${(ms / 1000).toFixed(2)} s`
 
 export function shapesScreen(o: Table): GameScreen {
-  const me = o.role, them: Role = me === 0 ? 1 : 0
-  const player = new ShapesPlayer(me)
-  const sync = new Synced<Shapes>(shapesRules.read(o.load()) ?? noShapes, shapesRules, m => void o.send(m), () => { o.save(sync.state); render() }, () => o.state().route !== 'direct')
+  const player = new ShapesPlayer(o.me)
+  const sync = new Synced<Shapes>(shapesRules.read(o.load()) ?? noShapes, shapesRules,
+    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { o.save(sync.state); render() })
   const now = () => performance.now()
+  const seat = () => sync.state.players.indexOf(o.me)
+  const name = (id: string) => (id === o.me ? t('you') : o.nameOf(id))
+  const start = () => sync.set(newShapes(nextGame(sync.state.g), o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1']), now())
+  const canStart = () => {
+    const s = sync.state, here = sync.here(now())
+    if (player.phase === 'over') return !o.group || here.length > 0
+    return o.group && here.length > 0 && (s.g === 0 || !s.players.some(p => p !== o.me && here.includes(p)))
+  }
 
   const score = h('p', { className: 'score', 'aria-live': 'polite' })
-  const bar = gameBar(o, t('shapes'), score)
+  const bar = gameBar(o, t('shapes'), o.group ? undefined : score)
   const target = h('div', { className: 'target', role: 'img' }), say = h('p', { className: 'note', role: 'status' }), times = h('p', { className: 'muted times' })
-  const again = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: () => sync.set({ g: Math.max(Date.now(), sync.state.g + 1), log: [[], []] }, now()) }, icon(RotateCcw, 18), t('playAgain'))
+  const again = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: start })
+  const board6 = h('ul', { className: 'chips', hidden: true })
   const cells = Array.from({ length: CELLS }, (_, i) => {
     const b = h('button', { type: 'button', className: 'cell', 'aria-label': String(i + 1) })
     b.addEventListener('pointerdown', e => { e.preventDefault(); tap(i, e.timeStamp) })
@@ -51,21 +59,45 @@ export function shapesScreen(o: Table): GameScreen {
   }
 
   function render() {
-    const s = sync.state, n = now(), here = sync.present(n), points = scoreOf(s)
+    const s = sync.state, n = now(), here = sync.here(n), points = scoreOf(s), me = seat(), phase = player.phase
     bar.refresh()
-    score.textContent = `${points[me]} : ${points[them]}`
-    const last = s.log[me].length - 1, phase = player.phase
-    again.hidden = phase !== 'over'
-    times.textContent = ''
-    if (phase === 'live') { if (!player.penalty) say.textContent = t('tapShape'); return }
-    if (phase === 'ready') { say.textContent = t('getReady'); return }
-    if (phase === 'over') say.textContent = t(points[me] > points[them] ? 'youWin' : 'youLose')
-    else if (s.g === 0 || (!here && last < 0)) { say.textContent = fill(t('gameWaiting'), o.peer, t('shapes')); return }
-    if (last < 0) return
-    const mine = s.log[me][last], theirs = s.log[them][last], won = winnerOf(s, last)
-    if (phase !== 'over') say.textContent = won === null ? fill(t(here ? 'waitTime' : 'gameWaiting'), o.peer, t('shapes')) : won === 'tie' ? t('draw') : won === me ? t('youFirst') : fill(t('theyFirst'), o.peer)
+    const them = me === 0 ? 1 : 0, text = `${points[me] ?? 0} : ${points[them] ?? 0}`
+    if (score.textContent !== text) score.textContent = text
+    if (o.group) {
+      const chips = JSON.stringify([s.players, points, here])
+      board6.hidden = !s.g
+      if (board6.dataset.k !== chips) {
+        board6.dataset.k = chips
+        board6.replaceChildren(...s.players.map((p, i) => h('li', { className: p === o.me ? 'me' : here.includes(p) ? '' : 'off' }, h('span', {}, name(p)), h('b', {}, String(points[i])))))
+      }
+    }
+    again.hidden = !canStart()
+    const label = t(phase === 'over' ? 'playAgain' : 'start')
+    if (again.dataset.l !== label) { again.dataset.l = label; again.replaceChildren(icon(phase === 'over' ? RotateCcw : Play, 18), label) }
+    const [line, detail] = words(s, here, points, me)
+    if (line !== null && say.textContent !== line) say.textContent = line
+    if (times.textContent !== detail) times.textContent = detail
+  }
+
+  function words(s: Shapes, here: string[], points: number[], me: number): [string | null, string] {
+    const phase = player.phase, alone = fill(t(o.group ? 'gameWaitingAny' : 'gameWaiting'), o.peer, t('shapes'))
+    if (phase === 'live') return [player.penalty ? null : t('tapShape'), '']
+    if (phase === 'ready') return [t('getReady'), '']
+    if (s.g === 0 || (o.group && phase !== 'over' && canStart())) return [here.length ? fill(t('ready'), here.map(o.nameOf).join(', ')) : alone, '']
+    if (phase === 'over') {
+      const top = points.indexOf(Math.max(...points))
+      return [top === me ? t('youWin') : s.players.length === 2 ? t('youLose') : fill(t('theyWin'), name(s.players[top])), '']
+    }
+    if (phase === 'watching') return [t('watching'), '']
+    const last = s.log[me].length - 1
+    if (last < 0) return [here.length ? t('getReady') : alone, '']
+    const won = winnerOf(s, last), missing = s.players.filter((p, i) => s.log[i][last] === undefined && p !== o.me)
     const show = (v: number | undefined) => (v === undefined ? '…' : v < 0 ? '–' : secs(v))
-    times.textContent = `${t('you')} ${show(mine)}  ·  ${o.peer} ${show(theirs)}`
+    const detail = s.players.length === 2
+      ? `${t('you')} ${show(s.log[me][last])}  ·  ${o.nameOf(s.players[me === 0 ? 1 : 0])} ${show(s.log[me === 0 ? 1 : 0][last])}`
+      : typeof won === 'number' ? secs(s.log[won][last]) : show(s.log[me][last])
+    if (!settled(s, last)) return [here.length ? fill(t('waitTime'), missing.map(o.nameOf).join(', ')) : alone, detail]
+    return [won === 'tie' ? t('draw') : won === me ? t('youFirst') : fill(t('theyFirst'), name(s.players[won as number])), detail]
   }
 
   let frame = 0, ticked = 0
@@ -74,10 +106,10 @@ export function shapesScreen(o: Table): GameScreen {
     if (n - ticked > 200) {
       ticked = n
       sync.tick(n)
-      if (me === 0 && sync.state.g === 0 && sync.present(n)) sync.set({ g: Date.now(), log: [[], []] }, n)
+      if (!o.group && o.me === '0' && sync.state.g === 0 && sync.here(n).length) start()
       render()
     }
-    const next = player.step(sync.state, sync.present(n), n)
+    const next = player.step(sync.state, id => sync.present(id, n), n)
     if (next) sync.set(next, n)
     if (player.due(sync.state, n)) {
       paint(true)
@@ -93,8 +125,8 @@ export function shapesScreen(o: Table): GameScreen {
   sync.tick(now())
   frame = requestAnimationFrame(loop)
   return {
-    el: [bar.el, h('div', { className: 'ask' }, target, h('div', {}, say, times), again), h('div', { className: 'cells' }, ...cells), h('p', { className: 'muted small foot' }, t('shapesFair'))],
-    receive: d => sync.receive(d, now()),
+    el: [bar.el, h('div', { className: 'ask' }, target, h('div', {}, say, times), board6, again), h('div', { className: 'cells' }, ...cells), h('p', { className: 'muted small foot' }, t('shapesFair'))],
+    receive: (from, d) => sync.receive(from, d, now()),
     stop() { cancelAnimationFrame(frame); sync.leave() },
   }
 }

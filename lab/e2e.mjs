@@ -54,8 +54,8 @@ try {
   check(da['Safety code'] === db['Código de seguridad'], 'both show the same safety code')
   await d.say(a, 'That was a long one. Short again.'); await d.waitHeard(b, 3)
   await a.click('.peer'); await shot(a, '5-details'); await a.click('dialog .icon-btn')
-  await b.click('.bar .icon-btn'); await b.waitForSelector('.contact'); await shot(b, '6-home-dark-es')
-  await b.click('.bar .icon-btn'); await shot(b, '7-settings-es'); await b.click('dialog .icon-btn'); await b.click('.contact')
+  await b.click('.bar .back'); await b.waitForSelector('.contact'); await shot(b, '6-home-dark-es')
+  await b.click('.bar .settings'); await shot(b, '7-settings-es'); await b.click('dialog .icon-btn'); await b.click('.contact')
   await d.openGame(a, 'pong'); await a.waitForTimeout(400); await shot(a, '10-pong-waiting')
   await b.waitForSelector('.invite:not([hidden])'); await shot(b, '11-pong-invite-es'); await b.click('.invite')
   const court = await a.locator('.court').boundingBox()
@@ -66,7 +66,7 @@ try {
   check(ga.score[0] === gb.score[1] && ga.score[1] === gb.score[0], `Pong: both phones agree on the score (${ga.score.join(' : ')}), ${ga.rtt} ms`)
   await a.waitForSelector('.over .btn:not([hidden])', { timeout: 60000 }); await shot(a, '14-pong-over'); await b.click('.over .btn')
   await a.waitForFunction(() => document.querySelector('.score').textContent === '0 : 0'); log('ok    Pong: rematch asked by the other player')
-  await a.click('.bar .icon-btn'); await b.waitForFunction(() => /Esperando/.test(document.querySelector('.note').textContent)); await b.click('.bar .icon-btn')
+  await a.click('.bar .back'); await b.waitForFunction(() => /Esperando/.test(document.querySelector('.note').textContent)); await b.click('.bar .back')
   await d.say(a, 'good game'); await d.waitHeard(b, 4); log('ok    Pong: leaving returns to the chat')
   check(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing overflows sideways')
 
@@ -78,8 +78,8 @@ try {
   await d.say(a, 'back?'); await d.waitHeard(b, 5); log('ok    history and direct line return after a reload')
 
   if (!pub) {
-    await b.evaluate(() => navigator.serviceWorker.ready); await b.reload(); await b.waitForSelector('.contact')
-    await cb.setOffline(true); await b.reload(); await b.click('.contact'); await b.waitForSelector('.msg'); log('ok    opens with no network at all'); await shot(b, '8-offline-es')
+    // One visit must be enough: nothing is loaded again before going offline.
+    await b.evaluate(() => navigator.serviceWorker.ready); await cb.setOffline(true); await b.reload(); await b.click('.contact'); await b.waitForSelector('.msg'); log('ok    opens with no network at all'); await shot(b, '8-offline-es')
     await cb.setOffline(false)
   }
   const real = errors.filter(e => !/WebSocket|ERR_INTERNET|Failed to load resource/.test(e))

@@ -9,7 +9,7 @@ export const setup = (context, { name, relays, stun, lang = 'en' }) => context.a
 export async function invite(page) {
   await page.click('.actions .btn.primary')
   await page.waitForSelector('.qr svg')
-  await page.evaluate(() => { navigator.clipboard.writeText = async s => { window.__link = s } })
+  await page.evaluate(() => { window.__link = null; navigator.clipboard.writeText = async s => { window.__link = s } })
   await page.click('.btn.quiet')
   return page.waitForFunction(() => window.__link).then(h => h.jsonValue())
 }
@@ -43,7 +43,7 @@ export const botGenerala = (page, every = 60) => page.evaluate(ms => {
   clearInterval(window.__bot)
   window.__bot = setInterval(() => {
     if (!document.querySelector('.turn.mine')) return
-    const pick = document.querySelector('.cat.open') ?? document.querySelector('.cat.zero'), go = document.querySelector('.go'), die = document.querySelector('.die:not(:disabled):not(.held)')
+    const pick = document.querySelector('.cat.open') ?? document.querySelector('.cat.zero'), go = document.querySelector('.go'), die = document.querySelectorAll('.die.held').length < 4 && document.querySelector('.die:not(:disabled):not(.held)')
     if (pick && Math.random() < 0.6) pick.click(); else if (die && Math.random() < 0.4) die.click(); else if (!go.disabled) go.click(); else pick?.click()
   }, ms)
 }, every)
@@ -59,7 +59,28 @@ export const botShapes = (page, ms) => page.evaluate(ms => {
   }, 10)
 }, ms)
 export const stopBot = page => page.evaluate(() => clearInterval(window.__bot))
-export const card = page => page.evaluate(() => ({ rows: [...document.querySelectorAll('.cat[data-cat]')].map(r => [...r.querySelectorAll('.val')].map(v => (/^\d+$/.test(v.textContent) ? +v.textContent : null))), sum: [...document.querySelectorAll('.sum b')].map(b => +b.textContent), say: document.querySelector('.turn').textContent }))
-export const waitFilled = (page, n, timeout = 40000) => page.waitForFunction(k => [...document.querySelectorAll('.cat[data-cat] .val')].filter(v => /^\d+$/.test(v.textContent)).length >= k, n, { timeout })
+export const card = page => page.evaluate(() => ({ rows: [...document.querySelectorAll('.cat[data-cat]')].map(r => [...r.querySelectorAll('.val')].map(v => (/^\d+$/.test(v.textContent) && !v.classList.contains('new') ? +v.textContent : null))), sum: [...document.querySelectorAll('.sum b')].map(b => +b.textContent), say: document.querySelector('.turn').textContent }))
+export const waitFilled = (page, n, timeout = 40000) => page.waitForFunction(k => [...document.querySelectorAll('.cat[data-cat] .val')].filter(v => /^\d+$/.test(v.textContent) && !v.classList.contains('new')).length >= k, n, { timeout })
 export const score = page => page.$eval('.score', e => e.textContent.split(' : ').map(Number))
-export const leaveGame = page => page.click('.bar .icon-btn')
+export const leaveGame = page => page.click('.bar .back')
+
+export async function home(page) { while (await page.$('.bar > .back')) { await page.click('.bar > .back'); await page.waitForTimeout(60) } }
+export async function makeGroup(page, name) {
+  await home(page); await page.click('.new-group'); await page.fill('.form input[type=text]', name)
+  for (const box of await page.$$('.tick input')) await box.check()
+  await page.click('.form .btn'); await page.waitForSelector('.composer')
+}
+export async function joinGroup(page) {
+  await home(page); await page.click('.contact.group', { timeout: 30000 }); await page.click('.joining .btn.primary'); await page.waitForSelector('.composer')
+}
+export async function openGroup(page) { await home(page); await page.click('.contact.group'); await page.waitForSelector('.composer') }
+/** Waits until everyone is listed as present, e.g. "4 of 4". */
+export const waitAll = (page, n, of = n, timeout = 40000) => page.waitForFunction(([n, of]) => (document.querySelector('.peer small')?.textContent.match(/\d+/g) ?? []).join() === `${n},${of}`, [n, of], { timeout })
+export async function members(page) {
+  await page.click('.peer')
+  const m = await page.$$eval('.members li', els => els.map(e => ({ name: e.querySelector('strong').textContent, about: e.querySelector('small').textContent, code: e.querySelector('.code').textContent })))
+  await page.click('dialog .bar .icon-btn'); return m
+}
+export const chips = page => page.$$eval('.chips li', els => Object.fromEntries(els.map(e => [e.querySelector('span').textContent, +e.querySelector('b').textContent])))
+export const waitText = (page, sel, text, timeout = 30000) => page.waitForFunction(([s, x]) => document.querySelector(s)?.textContent.includes(x), [sel, text], { timeout }).then(() => null)
+export const go = page => page.click('.go:not(:disabled)')

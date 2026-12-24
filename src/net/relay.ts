@@ -22,6 +22,9 @@ export interface Bus {
   wake(): void
 }
 
+/** Relays allow few subscriptions per connection and long topic lists, so links share them. */
+const PER_BATCH = 12
+
 interface Sub { live: string[]; stored: string[]; onData: (topic: string, data: string) => void }
 
 interface Socket {
@@ -51,6 +54,11 @@ function signedEvent(topic: string, content: string, keep: boolean) {
 export class RelayPool implements Bus {
   private sockets: Socket[]
   private subs = new Map<string, Sub>()
+  private byTopic = new Map<string, Sub>()
+  private batches = new Map<string, Set<string>>()
+  private fresh = new Set<string>()
+  private freshTimer?: ReturnType<typeof setTimeout>
+  private batchNo = 0
   private seen = new Set<string>()
   private waiting = new Map<string, (ok: boolean) => void>()
   private listeners = new Set<() => void>()
@@ -84,7 +92,7 @@ export class RelayPool implements Bus {
       s.up = true
       s.tries = 0
       s.heard = Date.now()
-      for (const [key, sub] of this.subs) this.request(ws, key, sub)
+      for (const id of this.batches.keys()) this.request(ws, id)
       this.changed()
     }
     ws.onmessage = e => {
@@ -128,22 +136,46 @@ export class RelayPool implements Bus {
     }
   }
 
-  private request(ws: WebSocket, key: string, sub: Sub) {
-    const filters: object[] = [{ kinds: [LIVE], '#t': sub.live }]
-    if (sub.stored.length) filters.push({ kinds: [STORED], '#t': sub.stored })
-    ws.send(JSON.stringify(['REQ', key, ...filters]))
+  private request(ws: WebSocket, batch: string) {
+    const subs = [...this.batches.get(batch)!].map(k => this.subs.get(k)!)
+    const filters: object[] = [{ kinds: [LIVE], '#t': subs.flatMap(s => s.live) }]
+    const stored = subs.flatMap(s => s.stored)
+    if (stored.length) filters.push({ kinds: [STORED], '#t': stored })
+    ws.send(JSON.stringify(['REQ', batch, ...filters]))
   }
+  private tell(text: string) { for (const s of this.sockets) if (s.up && s.ws?.readyState === 1) s.ws.send(text) }
 
   subscribe(key: string, live: string[], stored: string[], onData: Sub['onData']) {
+    this.forget(key)
     const sub = { live, stored, onData }
     this.subs.set(key, sub)
-    for (const s of this.sockets) if (s.up && s.ws) this.request(s.ws, key, sub)
+    for (const topic of [...live, ...stored]) this.byTopic.set(topic, sub)
+    this.fresh.add(key)
+    this.freshTimer ??= setTimeout(() => this.ask(), 0)
   }
 
-  unsubscribe(key: string) {
-    if (!this.subs.delete(key)) return
-    for (const s of this.sockets) if (s.up) s.ws?.send(JSON.stringify(['CLOSE', key]))
+  /** Links that start together travel in one request. */
+  private ask() {
+    clearTimeout(this.freshTimer)
+    this.freshTimer = undefined
+    const keys = [...this.fresh]
+    this.fresh.clear()
+    for (let i = 0; i < keys.length; i += PER_BATCH) {
+      const id = 'b' + this.batchNo++
+      this.batches.set(id, new Set(keys.slice(i, i + PER_BATCH)))
+      for (const s of this.sockets) if (s.up && s.ws?.readyState === 1) this.request(s.ws, id)
+    }
   }
+
+  private forget(key: string) {
+    const sub = this.subs.get(key)
+    if (!sub) return
+    this.subs.delete(key)
+    this.fresh.delete(key)
+    for (const topic of [...sub.live, ...sub.stored]) if (this.byTopic.get(topic) === sub) this.byTopic.delete(topic)
+    for (const [id, keys] of this.batches) if (keys.delete(key) && !keys.size) { this.batches.delete(id); this.tell(JSON.stringify(['CLOSE', id])) }
+  }
+  unsubscribe(key: string) { this.forget(key) }
 
   private receive(raw: unknown, s: Socket) {
     let m: unknown
@@ -158,10 +190,10 @@ export class RelayPool implements Bus {
     const ev = m[2]
     const topic = ev?.tags?.find?.((t: string[]) => t[0] === 't')?.[1]
     if (typeof ev?.content !== 'string' || typeof topic !== 'string') return
-    const sub = this.subs.get(m[1])
+    const sub = this.byTopic.get(topic)
     if (!sub) return
     // The same post arrives once per relay. Signatures are not checked: the sealed content is what counts.
-    const mark = m[1] + ev.content.slice(0, 48)
+    const mark = topic.slice(0, 8) + ev.content.slice(0, 48)
     if (this.seen.has(mark)) return
     this.seen.add(mark)
     if (this.seen.size > 5000) this.seen.delete(this.seen.values().next().value!)
@@ -169,6 +201,8 @@ export class RelayPool implements Bus {
   }
 
   publish(topic: string, data: string, keep: boolean): Promise<boolean> {
+    // Listen before speaking, or a quick answer could be missed.
+    if (this.fresh.size) this.ask()
     const open = this.sockets.filter(s => s.up && s.ws?.readyState === 1)
     const willing = open.filter(s => s.mutedUntil < Date.now())
     const up = willing.length ? willing : open
@@ -187,6 +221,7 @@ export class RelayPool implements Bus {
   close() {
     this.closed = true
     clearInterval(this.heartbeat)
+    clearTimeout(this.freshTimer)
     for (const s of this.sockets) { clearTimeout(s.retry); clearTimeout(s.check); s.up = false; s.ws?.close() }
   }
 }

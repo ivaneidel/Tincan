@@ -1,21 +1,23 @@
-import { ArrowLeft, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, X } from 'lucide'
+import { ArrowLeft, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
 import { renderSVG } from 'uqr'
 import './style.css'
 import { GAMES } from './games'
-import { fill } from './games/screen'
+import { fill, type Table } from './games/screen'
 import { loadNetConfig } from './net/config'
 import { decodeInvite, encodeInvite, safetyCode, type Invite } from './net/crypto'
+import { Groups, MAX_GROUP, MAX_NAME } from './net/groups'
 import { Link, MAX_TEXT, type LinkState } from './net/link'
 import { hostInvite, joinInvite, type Paired } from './net/pairing'
 import { RelayPool } from './net/relay'
-import { Store, type Contact, type Message } from './net/store'
+import { Store, type Contact, type Group } from './net/store'
 import { h, icon, iconButton, line } from './ui/dom'
 import { applyPrefs, prefs, t, type Key, type Lang, type Theme } from './ui/i18n'
 import { readPhoto, startScanner } from './ui/scanner'
 
 const root = document.getElementById('app')!
 const net = loadNetConfig()
-let store: Store, pool: RelayPool
+let store: Store, pool: RelayPool, groups: Groups
+const people = new Map<string, Contact>()
 const links = new Map<string, Link>()
 const states = new Map<string, LinkState>()
 /** The open screen registers how to refresh itself and how to clean up. */
@@ -36,10 +38,32 @@ function openLink(c: Contact) {
     state: s => { states.set(c.id, s); update('state', c.id) },
     message: () => update('messages', c.id),
     marks: () => update('messages', c.id),
-    app: (channel, data) => gameData(c.id, channel, data),
+    app: (channel, data) => gameData(c.id, c.role === 0 ? '1' : '0', channel, data),
+    control: x => groups.fromContact(c.id, x),
   })
+  people.set(c.id, c)
   links.set(c.id, link)
   link.start()
+}
+
+function openGroups() {
+  groups = new Groups(store, (c, on) => new Link(c, pool, store, net.stun, on), async (id, x) => links.get(id)?.sendControl(x), {
+    changed: id => update('state', id),
+    lines: id => update('messages', id),
+    app: (id, member, channel, data) => gameData(id, member, channel, data),
+  })
+}
+
+/** A conversation is with a contact or a group; both have ids that never clash. */
+const titleOf = (id: string) => groups.get(id)?.name || (people.has(id) ? nameOf(people.get(id)!) : t('friend'))
+const memberName = (g: Group, pk: string) => g.members.find(m => m.pk === pk)?.name || groups.contactOf(g.id, pk)?.name || t('friend')
+const everyLink = () => [...links.values(), ...groups.everyLink()]
+
+function stateOf(id: string): LinkState {
+  const g = groups.get(id)
+  if (!g) return states.get(id) ?? offline
+  const all = groups.others(g).flatMap(m => groups.linkTo(id, m.pk)?.state ?? []), here = all.filter(s => s.route !== 'offline')
+  return { ...offline, route: !here.length ? 'offline' : here.every(s => s.route === 'direct') ? 'direct' : 'relay', trying: here.some(s => s.trying) }
 }
 
 async function addPaired(p: Paired) {
@@ -50,60 +74,91 @@ async function addPaired(p: Paired) {
 
 // ── Games ───────────────────────────────────────────────────
 
-let game: { contact: string; key: string; receive(data: unknown): void } | null = null
-const invites = new Map<string, { key: string; until: number }>()
-const invitedTo = (id: string) => { const i = invites.get(id); return i && i.until > Date.now() ? i.key : null }
-const invitation = (c: Contact, key: string) => fill(t('gameInvite'), nameOf(c), t(GAMES[key].title))
+let game: { room: string; key: string; receive(from: string, data: unknown): void } | null = null
+/** Who is in which game while we are elsewhere, by room and then by person. */
+const invites = new Map<string, Map<string, { key: string; until: number }>>()
+function invitedTo(id: string) {
+  const open = [...invites.get(id) ?? []].filter(([, i]) => i.until > Date.now())
+  if (!open.length) return null
+  const key = open[0][1].key
+  return { key, who: open.filter(([, i]) => i.key === key).map(([who]) => who) }
+}
+function invitation(id: string) {
+  const i = invitedTo(id), g = groups.get(id)
+  return i && fill(t('gameInvite'), g ? i.who.map(pk => memberName(g, pk)).join(', ') : titleOf(id), t(GAMES[i.key].title))
+}
 const saveKey = (key: string, id: string) => `tincan.game.${key}.${id}`
+const forgetGames = (id: string) => { for (const key in GAMES) localStorage.removeItem(saveKey(key, id)) }
 
-function gameData(id: string, key: string, data: unknown) {
+function gameData(id: string, from: string, key: string, data: unknown) {
   if (!GAMES[key]) return
-  if (game?.contact === id && game.key === key) return game.receive(data)
-  // Packets while we are elsewhere mean the other person has that game open.
-  const before = invitedTo(id)
-  if ((data as { bye?: unknown })?.bye) { if (invites.get(id)?.key === key) invites.delete(id) }
-  else invites.set(id, { key, until: Date.now() + GAMES[key].linger })
-  if (invitedTo(id) !== before) update('state', id)
-  if (!before && invitedTo(id)) {
+  if (game?.room === id && game.key === key) return game.receive(from, data)
+  // Packets while we are elsewhere mean that person has the game open.
+  const before = invitation(id), room = invites.get(id) ?? new Map()
+  invites.set(id, room)
+  if ((data as { bye?: unknown })?.bye) { if (room.get(from)?.key === key) room.delete(from) }
+  else room.set(from, { key, until: Date.now() + GAMES[key].linger })
+  if (invitation(id) !== before) update('state', id)
+  if (!before && invitation(id)) {
     const timer = setInterval(() => { if (!invitedTo(id)) { clearInterval(timer); update('state', id) } }, 500)
   }
 }
 
-function openGame(c: Contact, key: string) {
-  const link = links.get(c.id)
-  if (!link) return
-  const invite = inviteBar(c)
-  const view = GAMES[key].open({
-    peer: nameOf(c), role: c.role, state: () => states.get(c.id) ?? offline,
-    sendFast: d => link.sendFast(key, d), send: d => link.sendApp(key, d), leave: () => void chat(c.id),
-    load: () => { try { return JSON.parse(localStorage.getItem(saveKey(key, c.id)) ?? 'null') } catch { return null } },
-    save: s => { try { localStorage.setItem(saveKey(key, c.id), JSON.stringify(s)) } catch { /* full or blocked */ } },
-  })
+function tableFor(id: string, key: string): Table {
+  const g = groups.get(id), c = people.get(id), link = links.get(id)
+  const common = {
+    peer: titleOf(id), state: () => stateOf(id), leave: () => void chat(id),
+    load: () => { try { return JSON.parse(localStorage.getItem(saveKey(key, id)) ?? 'null') } catch { return null } },
+    save: (s: unknown) => { try { localStorage.setItem(saveKey(key, id), JSON.stringify(s)) } catch { /* full or blocked */ } },
+  }
+  if (!g) {
+    const them = c!.role === 0 ? '1' : '0'
+    return { ...common, group: false, role: c!.role, me: String(c!.role), others: () => [them], nameOf: () => titleOf(id), relayed: () => stateOf(id).route !== 'direct',
+      send: (_to, d) => link!.sendApp(key, d), sendFast: d => link!.sendFast(key, d) }
+  }
+  const now = () => groups.get(id) ?? g
+  return { ...common, group: true, role: 0, me: g.me!.pk, others: () => groups.others(now()).map(m => m.pk), nameOf: pk => memberName(now(), pk),
+    relayed: pk => groups.linkTo(id, pk)?.route !== 'direct', send: (to, d) => groups.linkTo(id, to)?.sendApp(key, d) ?? false, sendFast: () => false }
+}
+
+function openGame(id: string, key: string) {
+  const invite = inviteBar(id), view = GAMES[key].open(tableFor(id, key))
   show(key, view.el[0], invite.el, ...view.el.slice(1))
-  game = { contact: c.id, key, receive: view.receive }
-  if (invites.get(c.id)?.key === key) invites.delete(c.id)
+  game = { room: id, key, receive: view.receive }
+  for (const [who, i] of invites.get(id) ?? []) if (i.key === key) invites.get(id)!.delete(who)
   invite.refresh()
-  update = (what, id) => { if (what === 'state' && id === c.id) invite.refresh() }
+  update = (what, which) => { if (what === 'state' && which === id) invite.refresh() }
   leave = () => { game = null; view.stop() }
 }
 
-function inviteBar(c: Contact) {
+function inviteBar(id: string) {
   const el = h('button', { className: 'invite', type: 'button', hidden: true })
   return { el, refresh() {
-    const key = invitedTo(c.id)
-    el.hidden = !key
-    if (!key) return
-    el.onclick = () => openGame(c, key)
-    el.replaceChildren(icon(GAMES[key].icon, 20), h('span', {}, invitation(c, key)), h('strong', {}, t('play')))
+    const i = invitedTo(id)
+    el.hidden = !i
+    if (!i) return
+    el.onclick = () => openGame(id, i.key)
+    el.replaceChildren(icon(GAMES[i.key].icon, 20), h('span', {}, invitation(id)!), h('strong', {}, t('play')))
   } }
 }
 
-function pickGame(c: Contact) {
-  const d = sheet(t('games'), h('div', { className: 'games' }, ...Object.entries(GAMES).map(([key, g]) => {
-    const b = h('button', { type: 'button', onclick: () => { d.close(); openGame(c, key) } }, icon(g.icon, 26), h('span', {}, h('strong', {}, t(g.title)), h('small', {}, t(g.about))))
+function pickGame(id: string) {
+  const inGroup = !!groups.get(id)
+  const d = sheet(t('games'), h('div', { className: 'games' }, ...Object.entries(GAMES).filter(([, g]) => g.group || !inGroup).map(([key, g]) => {
+    const b = h('button', { type: 'button', onclick: () => { d.close(); openGame(id, key) } }, icon(g.icon, 26), h('span', {}, h('strong', {}, t(g.title)), h('small', {}, t(g.about))))
     b.dataset.game = key
     return b
   })))
+}
+
+function groupStatus(g: Group): string {
+  if (g.state === 'invited') return fill(t('invitedYou'), g.members[0]?.name || t('friend'))
+  if (g.state === 'closed') return t('closed')
+  const others = groups.others(g)
+  if (!others.length) return t('alone')
+  if (!pool.connected && stateOf(g.id).route === 'offline') return t('noNetwork')
+  const here = others.filter(m => (groups.linkTo(g.id, m.pk)?.route ?? 'offline') !== 'offline').length
+  return t('hereCount').replace('{n}', String(here + 1)).replace('{total}', String(others.length + 1))
 }
 
 function statusText(s: LinkState): string {
@@ -121,29 +176,35 @@ async function home() {
   const actions = h('div', { className: 'actions' },
     h('button', { className: 'btn primary', type: 'button', onclick: showCode }, icon(QrCode), t('showCode')),
     h('button', { className: 'btn', type: 'button', onclick: () => scan() }, icon(ScanLine), t('scanCode')))
-  const contacts = await store.contacts()
+  const some = people.size > 0 || groups.visible().length > 0
   show('home',
-    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), iconButton(Settings, t('settings'), settings)),
-    contacts.length ? list : h('section', { className: 'empty' }, line('direct', false),
+    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), people.size > 0 && iconButton(Users, t('newGroup'), () => newGroup(), 'new-group'), iconButton(Settings, t('settings'), settings, 'settings')),
+    some ? list : h('section', { className: 'empty' }, line('direct', false),
       h('h2', {}, t('emptyTitle')), h('p', {}, t('emptyText')), nameField()),
     actions)
+  if (!some) { update = (_what, id) => { if (id && groups.get(id)) void home() }; return }
   const draw = async () => {
-    const all = (await store.contacts()).sort((a, b) => b.lastAt - a.lastAt)
-    list.replaceChildren(...all.map(c => {
-      const s = states.get(c.id) ?? offline
-      return h('li', {}, h('button', { type: 'button', className: 'contact', onclick: () => chat(c.id) },
-        h('span', { className: 'who' }, h('strong', {}, nameOf(c)), h('small', {}, invitedTo(c.id) ? invitation(c, invitedTo(c.id)!) : statusText(s))),
-        c.unread > 0 && h('span', { className: 'unread' }, String(c.unread)), line(s.route, s.trying)))
+    const mine = await myContacts(), all = [
+      ...mine.map(c => ({ id: c.id, at: c.lastAt, unread: c.unread, text: statusText(stateOf(c.id)), group: false })),
+      ...groups.visible().map(g => ({ id: g.id, at: g.lastAt, unread: g.unread, text: groupStatus(g), group: true })),
+    ].sort((a, b) => b.at - a.at)
+    list.replaceChildren(...all.map(r => {
+      const s = stateOf(r.id)
+      return h('li', {}, h('button', { type: 'button', className: 'contact' + (r.group ? ' group' : ''), onclick: () => chat(r.id) },
+        r.group && icon(Users, 20), h('span', { className: 'who' }, h('strong', {}, titleOf(r.id)), h('small', {}, invitation(r.id) ?? r.text)),
+        r.unread > 0 && h('span', { className: 'unread' }, String(r.unread)), line(s.route, s.trying)))
     }))
   }
-  if (contacts.length) { update = () => void draw(); await draw() }
+  update = () => void draw()
+  await draw()
 }
+const myContacts = async () => (await store.contacts()).filter(c => !c.group)
 
 function nameField() {
   return h('label', { className: 'field' }, h('span', {}, t('yourName')),
     h('input', { type: 'text', name: 'name', value: prefs.name, maxLength: 40, autocomplete: 'given-name', placeholder: t('nameHint'), oninput: (e: Event) => { prefs.name = (e.target as HTMLInputElement).value } }))
 }
-const subBar = (title: string, back: () => void = home) => h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), back), h('h1', {}, title))
+const subBar = (title: string, back: () => void = home) => h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), back, 'back'), h('h1', {}, title))
 
 // ── Pairing ─────────────────────────────────────────────────
 
@@ -184,15 +245,16 @@ function scan() {
     if (text) take(text); else note.textContent = t('photoFailed')
   } })
   const shoot = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: () => photo.click() }, icon(Camera), t('takePhoto'))
-  const finder = h('div', { className: 'finder' }, video)
-  const noLiveCamera = () => { finder.hidden = true; shoot.hidden = false; note.textContent = t('noCamera') }
+  // Shown only once the camera really runs, so that nothing flashes by where it is blocked.
+  const finder = h('div', { className: 'finder', hidden: true }, video)
+  const noLiveCamera = () => { shoot.hidden = false; note.textContent = t('noCamera') }
   show('scan', subBar(t('scanCode')), h('section', { className: 'center' }, h('h2', {}, t('scanTitle')),
     finder, note, shoot, photo,
     h('form', { className: 'paste', onsubmit: (e: Event) => { e.preventDefault(); take(input.value) } },
       h('label', { className: 'field' }, h('span', {}, t('pasteLink')), input), h('button', { className: 'btn' }, t('join')))))
   leave = () => { left = true; stop() }
   if (!navigator.mediaDevices) return noLiveCamera()
-  startScanner(video, take).then(s => { stop = s; if (left) s() }, noLiveCamera)
+  startScanner(video, take).then(s => { stop = s; if (left) s(); else finder.hidden = false }, noLiveCamera)
 }
 
 function join(invite: Invite) {
@@ -215,11 +277,32 @@ function askJoin(invite: Invite) {
 
 // ── Chat ────────────────────────────────────────────────────
 
+interface Row { key: string; out: boolean; text: string; at: number; who?: string; mark?: Mark; note?: string }
+type Mark = 'queued' | 'sent' | 'delivered'
+const MARKS = { queued: Clock, sent: Check, delivered: CheckCheck }
+
 async function chat(id: string) {
-  const contact = await store.contact(id), link = links.get(id)
-  if (!contact || !link) return home()
-  const wire = h('span'), status = h('small', { role: 'status' })
-  const invited = inviteBar(contact)
+  const g = groups.get(id), contact = people.get(id), link = links.get(id)
+  if (g?.state === 'invited') return invitedScreen(g)
+  if (!g && (!contact || !link)) return home()
+  const rowsNow = async (): Promise<Row[]> => {
+    const now = groups.get(id)
+    if (!now) return (await store.messages(id)).map(m => ({
+      key: m.dir + m.seq, out: m.dir === 'out', text: m.text, at: m.at,
+      mark: m.dir === 'in' ? undefined : m.seq <= link!.confirmed ? 'delivered' : m.relayed || m.seq <= link!.handed ? 'sent' : 'queued',
+    }))
+    return (await store.lines(id)).map(l => {
+      const out = l.from === now.me?.pk
+      if (!out) return { key: l.mid, out, text: l.text, at: l.at, who: l.name }
+      const p = groups.progress(l), some = p.total > 0 && p.delivered < p.total
+      return { key: l.mid, out, text: l.text, at: l.at, mark: some ? (p.sent ? 'sent' : 'queued') : 'delivered', note: some && p.delivered ? `${p.delivered}/${p.total}` : '' }
+    })
+  }
+  const send = (text: string) => (g ? groups.say(id, text) : link!.send(text))
+  const seen = () => (g ? groups.read(id) : store.patch(id, c => { c.unread = 0 }))
+
+  const wire = h('span'), status = h('small', { role: 'status' }), title = h('strong', {}, titleOf(id))
+  const invited = inviteBar(id)
   const log = h('ol', { className: 'log', 'aria-live': 'polite' })
   const hint = h('p', { className: 'hint muted small' })
   const input = h('textarea', { rows: 1, maxLength: MAX_TEXT, placeholder: t('message'), 'aria-label': t('message'), enterKeyHint: 'send' })
@@ -228,25 +311,29 @@ async function chat(id: string) {
     const text = input.value.trim()
     if (!text) return
     input.value = ''; grow(); input.focus()
-    void link.send(text)
+    void send(text)
   }
   input.addEventListener('input', grow)
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } })
+  const composer = h('form', { className: 'composer', onsubmit: (e: Event) => { e.preventDefault(); submit() } }, input,
+    h('button', { className: 'send', 'aria-label': t('send'), title: t('send'), onpointerdown: (e: Event) => e.preventDefault() }, icon(SendHorizontal)))
+  const play = iconButton(Gamepad2, t('games'), () => pickGame(id))
 
   show('chat',
-    h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), home),
-      h('button', { type: 'button', className: 'peer', onclick: () => details(contact) },
-        h('span', { className: 'who' }, h('strong', {}, nameOf(contact)), status), wire), iconButton(Gamepad2, t('games'), () => pickGame(contact))),
-    invited.el, log, hint,
-    h('form', { className: 'composer', onsubmit: (e: Event) => { e.preventDefault(); submit() } }, input,
-      h('button', { className: 'send', 'aria-label': t('send'), title: t('send'), onpointerdown: (e: Event) => e.preventDefault() }, icon(SendHorizontal))))
+    h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), home, 'back'),
+      h('button', { type: 'button', className: 'peer', onclick: () => (g ? groupDetails(id) : details(contact!)) },
+        h('span', { className: 'who' }, title, status), wire), play),
+    invited.el, log, hint, composer)
 
   const drawState = () => {
-    const s = states.get(id) ?? offline
-    status.textContent = statusText(s)
+    const s = stateOf(id), now = groups.get(id)
+    if (g && !now) return void home()
+    status.textContent = now ? groupStatus(now) : statusText(s)
+    title.textContent = titleOf(id)
     wire.replaceChildren(line(s.route, s.trying))
     invited.refresh()
-    hint.textContent = s.route === 'offline' && pool.connected ? t('waits') : ''
+    composer.hidden = play.hidden = now?.state === 'closed'
+    hint.textContent = !now && s.route === 'offline' && pool.connected ? t('waits') : ''
   }
   const rows = new Map<string, HTMLElement>()
   let drawing = false, again = false
@@ -255,40 +342,114 @@ async function chat(id: string) {
     drawing = true
     do {
       again = false
-      const all = await store.messages(id)
+      const all = await rowsNow()
       const near = log.scrollHeight - log.scrollTop - log.clientHeight < 80
       const isNew = all.length !== rows.size
       if (isNew && !rows.size) log.replaceChildren()
-      for (const m of all) {
-        const key = m.dir + m.seq
-        let row = rows.get(key)
-        if (!row) { row = bubble(m); rows.set(key, row); log.append(row) }
-        if (m.dir === 'out') mark(row, m, link.confirmed)
+      let last: Row | undefined
+      for (const r of all) {
+        let el = rows.get(r.key)
+        if (!el) { el = bubble(r, r.who !== undefined && !(last && last.who === r.who && !last.out)); rows.set(r.key, el); log.append(el) }
+        if (r.mark) mark(el, r.mark, r.note ?? '')
+        last = r
       }
-      if (!all.length) log.replaceChildren(h('li', { className: 'none muted' }, t('chatEmpty')))
-      if (isNew && (near || all.at(-1)?.dir === 'out')) log.scrollTop = log.scrollHeight
+      if (!all.length) log.replaceChildren(h('li', { className: 'none muted' }, t(g ? 'groupEmpty' : 'chatEmpty')))
+      if (isNew && (near || last?.out)) log.scrollTop = log.scrollHeight
     } while (again)
     drawing = false
-    if (document.visibilityState === 'visible') await store.patch(id, c => { c.unread = 0 })
+    if (document.visibilityState === 'visible') await seen()
   }
   update = (what, which) => { if (which && which !== id) return; if (what === 'state') drawState(); else void drawLog() }
   drawState()
   await drawLog()
 }
 
-function bubble(m: Message) {
-  const time = new Date(m.at).toLocaleTimeString(prefs.lang, { hour: '2-digit', minute: '2-digit' })
-  return h('li', { className: 'msg ' + m.dir }, h('p', {}, m.text), h('span', { className: 'meta' }, time, h('span', { className: 'mark' })))
+function bubble(r: Row, named: boolean) {
+  const time = new Date(r.at).toLocaleTimeString(prefs.lang, { hour: '2-digit', minute: '2-digit' })
+  return h('li', { className: 'msg ' + (r.out ? 'out' : 'in') }, named && h('strong', { className: 'by' }, r.who || t('friend')), h('p', {}, r.text),
+    h('span', { className: 'meta' }, time, h('span', { className: 'count' }), h('span', { className: 'mark' })))
 }
-function mark(row: HTMLElement, m: Message, confirmed: number) {
-  const [key, node]: [Key, typeof Check] = m.seq <= confirmed ? ['delivered', CheckCheck] : m.relayed ? ['sent', Check] : ['queued', Clock]
-  const el = row.querySelector<HTMLElement>('.mark')!
-  if (el.dataset.mark === key) return
+function mark(row: HTMLElement, key: Mark, note: string) {
+  const el = row.querySelector<HTMLElement>('.mark')!, count = row.querySelector<HTMLElement>('.count')!
+  if (count.textContent !== note) count.textContent = note
+  const [n, total] = note.split('/'), label = note ? t('deliveredTo').replace('{n}', n).replace('{total}', total) : t(key)
+  if (el.dataset.mark === key && el.title === label) return
   el.dataset.mark = key
-  el.title = t(key)
+  el.title = label
   el.setAttribute('role', 'img')
-  el.setAttribute('aria-label', t(key))
-  el.replaceChildren(icon(node, 14))
+  el.setAttribute('aria-label', label)
+  el.replaceChildren(icon(MARKS[key], 14))
+}
+
+// ── Groups ──────────────────────────────────────────────────
+
+/** A list of my contacts to tick, up to `room` of them. */
+async function chooser(room: number, skip: string[] = []) {
+  const chosen = new Set<string>(), boxes: HTMLInputElement[] = []
+  const list = (await myContacts()).filter(c => !skip.includes(c.id)).map(c => {
+    const box = h('input', { type: 'checkbox', name: 'who', value: c.id, onchange: () => {
+      if (box.checked) chosen.add(c.id); else chosen.delete(c.id)
+      for (const b of boxes) b.disabled = !b.checked && chosen.size >= room
+      changed()
+    } })
+    boxes.push(box)
+    return h('label', { className: 'tick' }, box, h('span', {}, nameOf(c)))
+  })
+  let changed = () => {}
+  return { list, chosen, onChange: (fn: () => void) => { changed = fn } }
+}
+
+async function newGroup() {
+  const who = await chooser(MAX_GROUP - 1)
+  const name = h('input', { type: 'text', maxLength: MAX_NAME, autocomplete: 'off', required: true, oninput: () => check() })
+  const go = h('button', { className: 'btn primary', disabled: true }, t('create'))
+  const check = () => { go.disabled = !name.value.trim() || !who.chosen.size }
+  who.onChange(check)
+  show('new-group', subBar(t('newGroup')), h('form', { className: 'form', onsubmit: async (e: Event) => {
+    e.preventDefault()
+    go.disabled = true
+    await chat((await groups.create(name.value, prefs.name, [...who.chosen])).id)
+  } }, h('label', { className: 'field' }, h('span', {}, t('groupName')), name),
+    h('fieldset', { className: 'ticks' }, h('legend', {}, t('groupWho')), ...who.list), h('p', { className: 'muted small' }, t('groupNote')), go))
+}
+
+function invitedScreen(g: Group) {
+  const by = fill(t('invitedYou'), g.members[0]?.name || t('friend'))
+  show('joining', subBar(g.name), h('section', { className: 'center' }, icon(Users, 48), h('h2', {}, by), h('p', { className: 'muted small' }, t('groupNote')), nameField(),
+    h('button', { className: 'btn primary', type: 'button', onclick: async () => { await groups.accept(g.id, prefs.name); await chat(g.id) } }, t('accept')),
+    h('button', { className: 'btn quiet', type: 'button', onclick: async () => { await groups.decline(g.id); await home() } }, t('decline'))))
+  void groups.read(g.id)
+}
+
+function groupDetails(id: string) {
+  const g = groups.get(id)
+  if (!g?.me) return
+  const boss = groups.isCreator(g) && g.state === 'open'
+  const code = (pk: string) => { const c = groups.contactOf(id, pk); if (!c) return ''; const s = safetyCode(c.root); return `${s.slice(0, 3)} ${s.slice(3)}` }
+  const row = (name: string, small: string, side: string, onRemove?: () => void) => h('li', {}, h('span', { className: 'who' }, h('strong', {}, name), h('small', {}, small)), h('span', { className: 'code' }, side),
+    onRemove && iconButton(X, fill(t('removeMember'), name), onRemove))
+  const d = sheet(g.name, h('ul', { className: 'members' },
+    ...g.members.map(m => {
+      const me = m.pk === g.me!.pk, link = groups.linkTo(id, m.pk), name = me ? t('you') : m.name || t('friend')
+      const about = [m.pk === g.creator && t('creator'), !me && link && statusText(link.state)].filter(Boolean).join(' · ')
+      return row(name, about, me ? '' : code(m.pk), boss && !me ? () => { d.close(); ask(fill(t('removeMember'), name), '', t('removeYes'), () => groups.remove(id, m.pk)) } : undefined)
+    }),
+    ...g.asked.map(c => row(titleOf(c), t('groupAsked'), '', () => { d.close(); void groups.cancelInvite(id, c) }))),
+    h('p', { className: 'muted small' }, t('groupSafety')),
+    boss && h('button', { className: 'btn', type: 'button', onclick: () => { d.close(); void addPeople(id) } }, icon(UserPlus, 18), t('addPeople')),
+    h('button', { className: 'btn danger', type: 'button', onclick: () => {
+      d.close()
+      ask(t('leaveGroup'), t('leaveAsk') + (groups.isCreator(g) ? ' ' + t('leaveCreator') : ''), t('leaveYes'), async () => { await groups.leave(id); forgetGames(id); await home() })
+    } }, icon(Trash2, 18), t('leaveGroup')))
+}
+
+async function addPeople(id: string) {
+  const g = groups.get(id)
+  if (!g) return
+  const room = groups.room(g), who = await chooser(room, g.asked)
+  const go = h('button', { className: 'btn primary', type: 'button', disabled: true, onclick: () => { d.close(); void groups.invite(id, [...who.chosen]) } }, t('addPeople'))
+  who.onChange(() => { go.disabled = !who.chosen.size })
+  const d = room < 1 ? sheet(t('addPeople'), h('p', {}, t('groupFull'))) : sheet(t('addPeople'), who.list.length ? h('fieldset', { className: 'ticks' }, ...who.list) : h('p', {}, t('noOneToAdd')), go)
 }
 
 // ── Sheets ──────────────────────────────────────────────────
@@ -314,16 +475,18 @@ function details(c: Contact) {
     h('button', { className: 'btn danger', type: 'button', onclick: () => { d.close(); confirmRemove(c) } }, icon(Trash2, 18), t('remove')))
 }
 
-function confirmRemove(c: Contact) {
-  const d = sheet(t('remove'), h('p', {}, t('removeAsk')), h('div', { className: 'pair' },
+function ask(title: string, text: string, yes: string, act: () => unknown) {
+  const d = sheet(title, h('p', {}, text), h('div', { className: 'pair' },
     h('button', { className: 'btn', type: 'button', onclick: () => d.close() }, t('cancel')),
-    h('button', { className: 'btn danger', type: 'button', onclick: async () => {
-      d.close()
-      links.get(c.id)?.stop(); links.delete(c.id); states.delete(c.id)
-      await store.removeContact(c.id)
-      for (const key in GAMES) localStorage.removeItem(saveKey(key, c.id))
-      await home()
-    } }, t('removeYes'))))
+    h('button', { className: 'btn danger', type: 'button', onclick: () => { d.close(); void act() } }, yes)))
+}
+function confirmRemove(c: Contact) {
+  ask(t('remove'), t('removeAsk'), t('removeYes'), async () => {
+    links.get(c.id)?.stop(); links.delete(c.id); states.delete(c.id); people.delete(c.id)
+    await store.removeContact(c.id)
+    forgetGames(c.id)
+    await home()
+  })
 }
 
 function settings() {
@@ -354,19 +517,21 @@ function fitKeyboard() {
 }
 
 function watchDevice() {
-  const wake = (changed: boolean) => { pool.wake(); links.forEach(l => l.wake(changed)) }
+  const wake = (changed: boolean) => { pool.wake(); everyLink().forEach(l => l.wake(changed)) }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(false); update('messages') } })
   window.addEventListener('online', () => wake(true))
   ;(navigator as any).connection?.addEventListener?.('change', () => wake(true))
   window.addEventListener('pageshow', e => { if (e.persisted) wake(true) })
-  window.addEventListener('pagehide', () => links.forEach(l => l.bye()))
+  window.addEventListener('pagehide', () => everyLink().forEach(l => l.bye()))
 }
 
 async function start() {
   try { store = await Store.open() } catch { return notice('broken', 'brokenText') }
   pool = new RelayPool(net.relays)
   pool.onStatus(() => update('state'))
-  for (const c of await store.contacts()) openLink(c)
+  openGroups()
+  for (const c of await myContacts()) openLink(c)
+  await groups.load()
   watchDevice()
   const fromLink = () => { const i = decodeInvite(location.hash); if (i) askJoin(i); return !!i }
   window.addEventListener('hashchange', fromLink)
@@ -383,7 +548,7 @@ async function claim(steal = false) {
     held = true
     await start()
     await new Promise(() => {})
-  }).catch(() => { links.forEach(l => l.stop(false)); links.clear(); pool?.close() })
+  }).catch(() => { if (groups) everyLink().forEach(l => l.stop(false)); links.clear(); pool?.close() })
   if (held) { leave(); leave = () => {} }
   notice('otherTab', 'otherTabText', h('button', { className: 'btn primary', type: 'button', onclick: () => held ? location.reload() : claim(true) }, t('useHere')))
 }

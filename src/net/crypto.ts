@@ -91,3 +91,15 @@ export function open<T>(key: Uint8Array, from: Role, sealed: string): T | null {
     return null
   }
 }
+
+// ── Groups ─────────────────────────────────────────────────
+
+/** A key pair used in one group only, so nobody can tell that two groups share a member. */
+export function memberKeys(): { pk: string; sk: Uint8Array } {
+  const { secretKey, publicKey } = x25519.keygen()
+  return { sk: secretKey, pk: b64(publicKey) }
+}
+/** Any two members derive their own key from the member list; whoever introduced them cannot. */
+export function memberRoot(sk: Uint8Array, theirPk: string, group: string): Uint8Array {
+  return hkdf(sha256, x25519.getSharedSecret(sk, unb64(theirPk)), utf8ToBytes(group), utf8ToBytes('tincan/1/group'), 32)
+}

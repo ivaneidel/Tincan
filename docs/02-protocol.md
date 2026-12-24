@@ -94,11 +94,39 @@ Messages are numbered and saved before sending. Whatever the route, the sender k
 | `hi` | Session, network counter, last number received | live | yes |
 | `bye` | Session | live | yes |
 | `offer` `answer` `cand` | WebRTC connection data | live | no |
-| `msg` | Number and text | **stored** | yes |
+| `msg` | Number and text, or group data | **stored** | yes |
 | `ack` | Highest number received without gaps | live | yes |
-| `app` | Game data that must arrive | live | yes |
+| `app` | Game state, repeated until confirmed | live | yes |
 | `ping` `pong` | Clock value | no | yes |
 | fast channel | Game data that may be lost | no | yes |
+
+## Groups
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Beto
+    participant A as Ana, creator
+    participant C as Caro
+    Note over B,C: Ana knows both. Beto and Caro have never met.
+    A->>B: Invitation: group id, name, Ana's key for this group
+    A->>C: The same
+    B->>B: Make a key pair for this group only
+    B->>A: Join: Beto's public key
+    A->>B: Member list 2: Ana, Beto
+    C->>A: Join: Caro's public key
+    A->>B: Member list 3: Ana, Beto, Caro
+    A->>C: Member list 3: Ana, Beto, Caro
+    Note over B,C: Each derives the Beto-Caro key from the other's public key. Ana cannot.
+    B->>C: Hello, offer and answer, as between any two contacts
+    B->>A: Message
+    B->>C: The same message, sealed for Caro
+```
+
+- A group of 6 is 15 ordinary links, 5 on each phone. Each has its own route, so some members may be direct while others use relays.
+- Only the creator changes the list, and the highest version wins. If the creator leaves, the group goes on with a fixed list.
+- Invitations, lists and goodbyes are numbered and confirmed like messages, so they also reach people who were away.
+- Everyone needs to trust the creator to hand over the right keys. Comparing the safety code of a pair proves it.
 
 ## Pong
 

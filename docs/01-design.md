@@ -30,6 +30,12 @@ Diagrams: `02-protocol.md`.
 - **STUN servers:** IP address and time.
 - **The contact:** your IP address, as in any direct connection.
 
+## Groups
+
+Up to 6 people. `src/net/groups.ts` holds the member list and makes an ordinary `Link` for every pair, so delivery, routes and reconnection are the same code as between two contacts. Protocol in `02-protocol.md`, reasoning in `03-groups.md`.
+
+Each person uses a separate key per group, so keys do not reveal that two groups share a member.
+
 ## Known limits
 
 - No forward secrecy for messages stored on relays: someone who later gets a phone's key and kept the ciphertext could read them.
@@ -37,6 +43,8 @@ Diagrams: `02-protocol.md`.
 - The relays decide how long they really keep messages; 7 days is a request. The sender keeps unconfirmed ones and resends when both are online.
 - A clock wrong by more than about a day stops the phones from meeting.
 - With both apps closed nothing arrives, and there are no push alerts.
+- A phone that is away is greeted less and less often, down to once every 5 minutes. It greets everyone itself when it returns.
+- All apps on one web origin share browser storage. On GitHub Pages that means every site of the same account.
 - With no internet at all, pairing does not work (that would need two scans).
 
 ## Games
@@ -50,7 +58,7 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 
 | Game | Channel | Who decides |
 |---|---|---|
-| Pong | fast | The player the ball flies towards |
+| Pong, two players | fast | The player the ball flies towards |
 | Generala | reliable | The player in turn; rules as in generala-v4 of html-games |
 | Shapes | reliable | Each phone times its own player; the lowest time wins |
 
