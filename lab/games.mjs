@@ -16,7 +16,7 @@ const open = async (name, lang, colorScheme, viewport) => {
 let a, b
 try {
   a = await open('Ana', 'en', 'light', { width: 390, height: 780 }); b = await open('Beto', 'es', 'dark', { width: 375, height: 600 })
-  const shot = (p, n) => p.screenshot({ path: `.lab/shots/${n}.png` })
+  const shot = async (p, n) => { await p.screenshot({ path: `.lab/shots/${n}.png` }); const wide = await d.tooWide(p); if (wide.length) throw new Error(`${n} is too wide: ${wide.join(', ')}`) }
   const link = await d.invite(a); await b.goto('about:blank'); await b.goto(link); await b.click('.btn.primary')
   await Promise.all([d.waitRoute(a, 'direct'), d.waitRoute(b, 'direct')])
   const join = async key => { await d.openGame(a, key); await b.waitForSelector('.invite:not([hidden])'); await b.click('.invite') }

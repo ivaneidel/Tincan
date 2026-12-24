@@ -170,5 +170,5 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; } dt { colo
 .form { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 18px; padding: 8px 20px 20px; } .form .field { max-width: none; }
 .ticks { border: 0; padding: 0; display: grid; } .ticks legend { font-size: .85rem; font-weight: 600; padding: 0; margin-bottom: 4px; }
 .tick { display: flex; align-items: center; gap: 14px; min-height: 48px; border-bottom: 1px solid var(--edge); } .tick input { width: 22px; height: 22px; accent-color: var(--focus); } .tick:has(:disabled) { opacity: .45; }
-.members { list-style: none; padding: 0; } .members li { display: flex; align-items: center; gap: 10px; min-height: 52px; border-bottom: 1px solid var(--edge); } .code { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem; white-space: nowrap; }
+.members { list-style: none; padding: 0; } .members li { display: flex; align-items: center; gap: 10px; min-height: 52px; border-bottom: 1px solid var(--edge); } .members .code { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem; white-space: nowrap; }
 dialog { overflow-y: auto; }

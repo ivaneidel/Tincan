@@ -84,3 +84,7 @@ export async function members(page) {
 export const chips = page => page.$$eval('.chips li', els => Object.fromEntries(els.map(e => [e.querySelector('span').textContent, +e.querySelector('b').textContent])))
 export const waitText = (page, sel, text, timeout = 30000) => page.waitForFunction(([s, x]) => document.querySelector(s)?.textContent.includes(x), [sel, text], { timeout }).then(() => null)
 export const go = page => page.click('.go:not(:disabled)')
+/** Names anything wider than its place, also inside scrolling areas, where the page itself looks fine. */
+export const tooWide = page => page.evaluate(() => [...document.querySelectorAll('.screen, .screen *, dialog, dialog *')]
+  .filter(e => { const o = getComputedStyle(e).overflowX, r = e.getBoundingClientRect(); return !e.closest('svg') && r.width > 0 && (r.right > innerWidth + 1 || r.left < -1 || ((o === 'auto' || o === 'scroll') && e.scrollWidth > e.clientWidth + 1)) })
+  .map(e => `${e.tagName.toLowerCase()}.${e.className} "${e.textContent.trim().slice(0, 30)}"`).slice(0, 5))

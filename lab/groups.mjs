@@ -8,7 +8,7 @@ await startRelay(7453, '127.0.0.1'); await startStun(3493); await startWeb('dist
 const url = 'http://localhost:5330/', t0 = Date.now(), errors = []
 const check = (ok, what) => { console.log(`  ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s  ${ok ? 'ok    ' : 'FAIL  '}${what}`); if (!ok) throw new Error(what) }
 const br = await chromium.launch({ channel: 'chrome' }), ps = []
-const shot = (p, n) => p.screenshot({ path: `.lab/shots/${n}.png` })
+const shot = async (p, n) => { await p.screenshot({ path: `.lab/shots/${n}.png` }); const wide = await d.tooWide(p); if (wide.length) throw new Error(`${n} is too wide: ${wide.join(', ')}`) }
 try {
   for (const [i, name] of ['Ana', 'Beto', 'Caro', 'Dani', 'Eli', 'Fede'].entries()) {
     const c = await br.newContext({ viewport: { width: 390, height: i === 1 ? 667 : 780 }, deviceScaleFactor: 2, colorScheme: i === 1 ? 'dark' : 'light' })

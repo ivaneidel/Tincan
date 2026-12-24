@@ -28,7 +28,7 @@ async function open(name, lang, scheme, args = []) {
   const p = c.pages()[0]; p.on('pageerror', e => errors.push(String(e))); p.on('console', m => m.type() === 'error' && errors.push(m.text()))
   await p.goto(url); return [c, p]
 }
-const shot = (p, n) => pub ? null : p.screenshot({ path: `${shots}/${n}.png` })
+const shot = async (p, n) => { if (pub) return; await p.screenshot({ path: `${shots}/${n}.png` }); const wide = await d.tooWide(p); if (wide.length) throw new Error(`${n} is too wide: ${wide.join(', ')}`) }
 const contexts = []
 try {
   const [ca, a] = await open('Ana', 'en', 'light'); contexts.push(ca)
