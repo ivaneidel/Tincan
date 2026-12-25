@@ -12,6 +12,7 @@
     "e2e": "node lab/e2e.mjs",
     "games": "node lab/games.mjs",
     "groups": "node lab/groups.mjs",
+    "truco": "node lab/truco.mjs",
     "lab": "node lab/run.mjs"
   },
   "dependencies": {

@@ -128,6 +128,34 @@ sequenceDiagram
 - Invitations, lists and goodbyes are numbered and confirmed like messages, so they also reach people who were away.
 - Everyone needs to trust the creator to hand over the right keys. Comparing the safety code of a pair proves it.
 
+## Truco
+
+What everyone may know is one shared state, sent complete each time like in Generala. Hands never enter it.
+
+```mermaid
+sequenceDiagram
+    participant D as Dealer
+    participant T as Shared state, on every phone
+    participant P as Another player
+    D->>D: Shuffle 40 cards
+    D->>T: Deal 5 is on
+    P->>D: I have no cards for deal 5
+    D->>P: Your three cards, over the link of just these two
+    Note over D,P: The same with each player. Only the dealer's phone knows them all.
+    P->>T: Envido
+    D->>T: Quiero
+    P->>T: 29
+    D->>T: Son buenas
+    P->>T: Plays a card, now public
+    Note over T: The hand ends
+    P->>T: Shows the three cards
+    Note over T: Every phone checks the 29 and the cards played, then adds the points
+```
+
+- **Kings:** the first half of the players to get a king form a team, and the first one deals.
+- **Two answers at once** from one team get the same move number. A fixed rule picks one, the same on every phone.
+- **Someone leaves:** with 4 or 6 the others can go on without them, or deal again if the missing phone had the cards. With 2 the game waits.
+
 ## Pong
 
 There is no host. Only the player the ball is flying towards may decide what happens next, so the phones cannot disagree and nobody loses a point to lag.

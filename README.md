@@ -5,7 +5,7 @@ Chat and games between phones, with no account and no server of ours. Two phones
 **Open it:** https://ivaneidel.github.io/Tincan/
 
 - **Chat** with one person or a group of up to 6. Messages wait up to 7 days for someone who is away.
-- **Games:** Pong with live latency, Generala, and Shapes (first to tap the right one).
+- **Games:** Truco for 2, 4 or 6, Pong with live latency, Generala, and Shapes (first to tap the right one).
 - **Works offline** once opened, and can be installed on the home screen. In English and Spanish.
 
 On an iPhone, add it to the home screen first and pair inside the installed app, because Safari and the installed app keep separate data.

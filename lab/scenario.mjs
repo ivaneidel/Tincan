@@ -126,6 +126,12 @@ try {
     same(await both('route'), ['relay', 'relay'], 'still on relays after a full direct attempt')
     await talk('later', 3, 3)
     check((await infra.do('stored')) >= 12, 'messages went through the relay')
+    if (name === 'mixed') {
+      const posts = await infra.do('posts'), start = Date.now()
+      await a.do('openGame', 'truco'); await b.do('click', '.invite:not([hidden])'); await both('botTruco', 700); await both('trucoTotal', 3, 60000); await both('stopBot'); await sleep(3500)
+      const [x, y] = await both('truco'); same(x.s, y.s, `Truco over relays alone: same table on both (${x.s.score.join(' : ')})`)
+      const rate = ((await infra.do('posts')) - posts) / ((Date.now() - start) / 1000); check(rate < 5, `it stays polite: ${rate.toFixed(1)} posts a second from both phones`)
+    }
     if (name === 'strict') {
       const posts = await infra.do('posts'), start = Date.now()
       await a.do('openGame', 'generala'); await b.do('click', '.invite:not([hidden])'); await both('botGenerala', 700); await both('waitFilled', 4); await both('stopBot'); await sleep(3500)

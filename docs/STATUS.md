@@ -7,6 +7,7 @@ Start with `01-design.md` and `02-protocol.md` (diagrams), then this.
 | Pairing, relays, direct link, delivery | Built. Tried on real phones over Wi-Fi and 4G, desktop and iPhone Safari |
 | Pong with live latency | Built, tested in Chrome and the lab |
 | Generala and Shapes, 2 to 6 players | Built, bots play whole games in Chrome and the lab |
+| Truco for 2, 4 or 6 | Built, bots play whole games in Chrome and over relays alone. Not yet played by people |
 | Groups of up to 6 | Built, tested in Chrome (6 phones) and the lab (4, one behind a strict NAT). Not yet on real phones |
 | Installable app on GitHub Pages | Deployed by `.github/workflows/pages.yml` on every push to `main` |
 | Four-wall Pong, push alerts | Not started |
@@ -20,6 +21,7 @@ Start with `01-design.md` and `02-protocol.md` (diagrams), then this.
 | `npm run build && npm run e2e` | Two Chromes; one scans the other's screen. `-- --public` uses the real relays |
 | `npm run build && npm run games` | Bots play Generala and Shapes to the end |
 | `npm run build && npm run groups` | Six phones in one group |
+| `npm run build && npm run truco` | Bots play Truco. `-- 4` or `-- 6` for more players |
 | `docker build -t tincan-lab lab` | Once, before the lab |
 | `npm run build && npm run lab` | Phones behind simulated carriers. `-- strict group` picks scenarios |
 | `node lab/live.mjs <url>` | Checks a deployed copy as an installable app, through the public relays |

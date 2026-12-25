@@ -93,3 +93,23 @@ export const facing = page => page.$$eval('.die', els => els.map(e => { const r 
 /** In the result box: is "play again" offered here? */
 export const mayRestart = page => page.$eval('.end .btn.primary', b => !b.hidden && !b.disabled)
 export async function restart(pages) { for (const p of pages) if (await mayRestart(p)) { await p.click('.end .btn.primary'); return p } throw new Error('nobody can start another game') }
+
+/** Plays Truco through its buttons, without much thought. `calm` keeps the calls rare. */
+export const botTruco = (page, every = 90, calm = 0.12) => page.evaluate(([ms, calm]) => {
+  clearInterval(window.__bot)
+  const get = a => document.querySelector(`.calls [data-act=${a}]:not(:disabled)`), any = l => l[Math.floor(Math.random() * l.length)]
+  window.__bot = setInterval(() => {
+    const go = get('deal') ?? get('stand')
+    if (go) return go.click()
+    if (get('claim')) { const no = get('buenas'); return (no && Math.random() < 0.5 ? no : any([...document.querySelectorAll('[data-act=claim]')])).click() }
+    if (get('quiero')) return (Math.random() < calm ? get('truco') ?? get('quiero') : Math.random() < 0.6 ? get('quiero') : get('no')).click()
+    if (Math.random() < calm) { const c = any(['truco', 'envido', 'real'].map(get).filter(Boolean)); if (c) return c.click() }
+    ;(document.querySelector('.mano .up') ?? any([...document.querySelectorAll('.mano .naipe:not(.still)')]))?.click()
+  }, ms)
+}, [every, calm])
+/** What this phone knows: the shared state, its own cards, and the whole deal if it dealt. */
+export const truco = page => page.evaluate(() => {
+  const key = Object.keys(localStorage).find(k => k.startsWith('tincan.game.truco.')), kept = key && JSON.parse(localStorage.getItem(key))
+  return kept && { ...kept, shown: [...document.querySelectorAll('.mano .naipe')].map(e => +e.dataset.card) }
+})
+export const trucoTotal = (page, n, timeout = 60000) => page.waitForFunction(n => [...document.querySelectorAll('.tally b')].reduce((s, b) => s + +b.textContent, 0) >= n, n, { timeout }).then(() => null)

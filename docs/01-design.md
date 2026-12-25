@@ -59,9 +59,13 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 | Game | Channel | Who decides |
 |---|---|---|
 | Pong, two players | fast | The player the ball flies towards |
+| Truco, 2, 4 or 6 | reliable | Whoever the rules let act; the dealer's phone deals |
 | Generala | reliable | The player in turn; rules as in generala-v4 of html-games |
 | Shapes | reliable | Each phone times its own player; the lowest time wins |
 
 - **Shapes and lag:** the first message to arrive would favour the better line. Instead each phone counts from the moment it showed the board, and both build the same board from a shared number.
 - **`sync.ts`** keeps a small state equal on both phones: it sends the complete state and repeats it until the other side reports the same digest. On relays it groups quick changes and sends less often.
-- **Trust:** a modified app could cheat at dice or times. These games are for people who know each other.
+- **Truco rules:** Argentine, no flor, to 30. Players say their envido points themselves; the winner's cards are shown at the end of the hand, and a false claim pays the other team. An accepted falta envido in malas wins the game, otherwise it is worth what the leaders need. With 6, pica pica takes turns with normal hands from 5 points until a team reaches 25. Folding before any call gives 1 point. Up to two envidos and one real envido can be called in a row.
+- **Truco never hints:** buttons follow from what the rules allow at that moment, never from the cards, so an impossible claim can be made and is caught later.
+- **End of a game:** only the winners can start another. If they have all left, anyone can.
+- **Trust:** the phone that deals knows every card, though the app never shows them. A modified app could cheat at dice or times. These games are for people who know each other.
