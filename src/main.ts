@@ -1,7 +1,8 @@
-import { ArrowLeft, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
+import { ArrowLeft, Bot, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
 import { renderSVG } from 'uqr'
 import './style.css'
 import { GAMES } from './games'
+import { HUMAN, MACHINE } from './games/machine'
 import { fill, type Table } from './games/screen'
 import { loadNetConfig } from './net/config'
 import { decodeInvite, encodeInvite, safetyCode, type Invite } from './net/crypto'
@@ -131,6 +132,32 @@ function openGame(id: string, key: string) {
   leave = () => { game = null; view.stop() }
 }
 
+/** The machine gets exactly what another phone would: messages, a moment later, and never this screen's own data. */
+function openSolo(key: string) {
+  const kept = (who: string) => `tincan.game.${key}.solo${who}`
+  const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) ?? 'null') } catch { return null } }
+  const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* full or blocked */ } }
+  let gone = false
+  const mail = (deliver: (d: unknown) => void) => (d: unknown) => { const text = JSON.stringify(d); setTimeout(() => { if (!gone) deliver(JSON.parse(text)) }, 0) }
+  const machine = GAMES[key].solo!({ send: mail(d => view.receive(MACHINE, d)), load: () => read(kept('.machine')), save: v => write(kept('.machine'), v) })
+  const toMachine = mail(d => machine.receive(d))
+  const view = GAMES[key].open({
+    peer: t('machine'), group: false, solo: true, role: 0, me: HUMAN, others: () => [MACHINE], nameOf: () => t('machine'), relayed: () => false,
+    state: () => ({ ...offline, route: 'direct' }), sendFast: () => false, send: (_to, d) => { toMachine(d); return true },
+    load: () => read(kept('')), save: s => write(kept(''), s), leave: () => void home(),
+  })
+  show(key, ...view.el)
+  leave = () => { gone = true; view.stop(); machine.stop() }
+}
+
+function pickSolo() {
+  const d = sheet(t('solo'), h('p', { className: 'muted' }, t('soloText')), h('div', { className: 'games' }, ...Object.entries(GAMES).filter(([, g]) => g.solo).map(([key, g]) => {
+    const b = h('button', { type: 'button', onclick: () => { d.close(); openSolo(key) } }, icon(g.icon, 26), h('span', {}, h('strong', {}, t(g.title))))
+    b.dataset.game = key
+    return b
+  })))
+}
+
 function inviteBar(id: string) {
   const el = h('button', { className: 'invite', type: 'button', hidden: true })
   return { el, refresh() {
@@ -178,9 +205,10 @@ async function home() {
     h('button', { className: 'btn', type: 'button', onclick: () => scan() }, icon(ScanLine), t('scanCode')))
   const some = people.size > 0 || groups.visible().length > 0
   show('home',
-    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), people.size > 0 && iconButton(Users, t('newGroup'), () => newGroup(), 'new-group'), iconButton(Settings, t('settings'), settings, 'settings')),
+    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), iconButton(Bot, t('solo'), pickSolo, 'solo'), people.size > 0 && iconButton(Users, t('newGroup'), () => newGroup(), 'new-group'), iconButton(Settings, t('settings'), settings, 'settings')),
     some ? list : h('section', { className: 'empty' }, line('direct', false),
-      h('h2', {}, t('emptyTitle')), h('p', {}, t('emptyText')), nameField()),
+      h('h2', {}, t('emptyTitle')), h('p', {}, t('emptyText')), nameField(),
+      h('button', { className: 'btn quiet', type: 'button', onclick: pickSolo }, icon(Bot, 20), t('solo'))),
     actions)
   if (!some) { update = (_what, id) => { if (id && groups.get(id)) void home() }; return }
   const draw = async () => {

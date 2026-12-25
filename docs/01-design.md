@@ -68,4 +68,7 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 - **Truco rules:** Argentine, no flor, to 30. Players say their envido points themselves; the winner's cards are shown at the end of the hand, and a false claim pays the other team. An accepted falta envido in malas wins the game, otherwise it is worth what the leaders need. With 6, pica pica takes turns with normal hands from 5 points until a team reaches 25. Folding before any call gives 1 point. Up to two envidos and one real envido can be called in a row.
 - **Truco never hints:** buttons follow from what the rules allow at that moment, never from the cards, so an impossible claim can be made and is caught later.
 - **End of a game:** only the winners can start another. If they have all left, anyone can.
+- **Playing alone** (`machine.ts`): the opponent sits at the table as an ordinary second player and gets only the messages another phone would, so it never sees your cards.
+  - Generala: the exact best expected total for every set of open rows, about 169 points a game.
+  - Truco: imagines a couple of hundred hands you could hold, given what you played and said, and compares moves by the chance of winning the match. It never lies about its points.
 - **Trust:** the phone that deals knows every card, though the app never shows them. A modified app could cheat at dice or times. These games are for people who know each other.

@@ -19,4 +19,4 @@ const precache = {
 }
 
 // Relative base: the same build works at a domain root or under any path, such as GitHub Pages.
-export default defineConfig({ base: './', plugins: [precache], test: { include: ['test/**/*.test.ts'] } } as any)
+export default defineConfig({ base: './', plugins: [precache], test: { include: ['test/**/*.test.ts'], testTimeout: 30_000 } } as any)

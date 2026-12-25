@@ -13,6 +13,7 @@
     "games": "node lab/games.mjs",
     "groups": "node lab/groups.mjs",
     "truco": "node lab/truco.mjs",
+    "solo": "node lab/solo.mjs",
     "lab": "node lab/run.mjs"
   },
   "dependencies": {

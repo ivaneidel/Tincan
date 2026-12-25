@@ -9,6 +9,8 @@ export interface Table {
   /** The other person, or the group's name. */
   peer: string
   group: boolean
+  /** Against the machine: no line to show, and anyone may start again. */
+  solo?: boolean
   /** Two players only: which side of the link this phone is. */
   role: Role
   /** Player ids: '0' and '1' between two contacts, member keys in a group. */
@@ -37,7 +39,7 @@ export function gameBar(o: Table, title: string, extra?: HTMLElement) {
   const wire = h('span')
   let shape = ''
   return {
-    el: h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), o.leave, 'back'), h('h1', {}, title), extra, wire),
+    el: h('header', { className: 'bar' }, iconButton(ArrowLeft, t('back'), o.leave, 'back'), h('h1', {}, title), extra, !o.solo && wire),
     refresh() {
       const s = o.state(), now = s.route + s.trying
       if (now !== shape) { shape = now; wire.replaceChildren(line(s.route, s.trying)) }
@@ -54,12 +56,12 @@ export function endModal(o: Table, onAgain: () => void) {
   const title = h('h2', { role: 'status' }), list = h('ol', { className: 'ranking' }), wait = h('p', { className: 'muted small' })
   const again = h('button', { type: 'button', className: 'btn primary', onclick: onAgain }, icon(RotateCcw, 18), t('playAgain'))
   const box = h('dialog', { className: 'end' }, h('header', { className: 'bar' }, title, iconButton(X, t('close'), () => box.close())), list, wait, again,
-    h('button', { type: 'button', className: 'btn', onclick: o.leave }, t('backToChat')))
+    h('button', { type: 'button', className: 'btn', onclick: o.leave }, t(o.solo ? 'back' : 'backToChat')))
   let shown: number | string | null = null
   return {
     /** `game` identifies the match, so closing the box to look at the board keeps it closed. */
     show(game: number | string, text: string, ranking: [string, string][], winners: string[], here: string[]) {
-      const left = winners.filter(w => w === o.me || here.includes(w)), may = left.length ? left.includes(o.me) : true, ready = here.length > 0
+      const left = winners.filter(w => w === o.me || here.includes(w)), may = o.solo || !left.length || left.includes(o.me), ready = here.length > 0
       title.textContent = text
       const key = JSON.stringify(ranking)
       if (list.dataset.k !== key) { list.dataset.k = key; list.replaceChildren(...ranking.map(([who, n]) => h('li', {}, h('span', {}, who), h('b', {}, n)))) }

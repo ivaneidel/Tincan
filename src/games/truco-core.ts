@@ -24,6 +24,8 @@ export function envidoOf(cards: number[]): number {
 }
 export const CLAIMS = [0, 1, 2, 3, 4, 5, 6, 7, ...Array.from({ length: 14 }, (_, i) => 20 + i)]
 
+/** Dice and cards deserve better than Math.random. */
+export const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
 export function shuffled(random: () => number): number[] {
   const deck = Array.from({ length: 40 }, (_, i) => i)
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]] }

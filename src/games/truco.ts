@@ -5,7 +5,7 @@ import { drawCard, matches } from './cards'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { nextGame, Synced } from './sync'
 import {
-  allowed, answering, CLAIMS, dealHands, dealKey, move, nextDealer, nextIsDuel, nextTruco, noTruco, redeal, speaker, teamOf, throwKings, trucoRules,
+  allowed, answering, CLAIMS, dealHands, dealKey, move, nextDealer, nextIsDuel, nextTruco, noTruco, redeal, secureRandom, speaker, teamOf, throwKings, trucoRules,
   type Call, type Move, type Said, type Truco,
 } from './truco-core'
 
@@ -15,7 +15,6 @@ interface Secret { key: string; cards: number[] | null; deck: number[][] | null 
 type Private = { p: 'want'; key: string } | { p: 'cards'; key: string; cards: number[] }
 
 const KING_MS = 300
-const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
 const isHand = (c: unknown): c is number[] => Array.isArray(c) && c.length === 3 && new Set(c).size === 3 && c.every(x => Number.isInteger(x) && x >= 0 && x < 40)
 
 export function trucoScreen(o: Table): GameScreen {
@@ -110,7 +109,7 @@ export function trucoScreen(o: Table): GameScreen {
     if (canStart()) return lobby()
     if (s.g === 0) { say.textContent = fill(t('gameWaiting'), o.peer, 'Truco'); return }
     const me = seat(), view = Math.max(0, me), N = s.players.length, us = teamOf(view), hd = s.hand
-    put(tally, [s.score, us], () => [us, 1 - us].map((team, i) => h('div', { className: i ? 'them' : 'us' }, h('span', {}, t(i ? 'them' : 'us')), matches(s.score[team]), h('b', {}, String(s.score[team])))))
+    put(tally, [s.score, us], () => [us, 1 - us].map((team, i) => h('div', { className: i ? 'them' : 'us' }, h('span', {}, N === 2 ? name(team) : t(i ? 'them' : 'us')), matches(s.score[team]), h('b', {}, String(s.score[team])))))
 
     // Throwing kings runs on this phone's own clock, from when it first saw the draw.
     if (s.phase === 'kings' && kingsGame !== s.g) { kingsGame = s.g; kingsFrom = n }
