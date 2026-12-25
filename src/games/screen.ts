@@ -31,6 +31,8 @@ export interface Table {
 export interface GameScreen {
   el: HTMLElement[]
   receive(from: string, data: unknown): void
+  /** Drops the game in progress and starts another. Only offered when playing alone. */
+  restart?(): void
   stop(): void
 }
 

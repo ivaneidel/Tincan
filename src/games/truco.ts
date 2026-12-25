@@ -226,6 +226,7 @@ export function trucoScreen(o: Table): GameScreen {
   return {
     el: [bar.el, tally, felt, say, hand, calls],
     receive: (from, d) => { const m = d as Private; if (m?.p) private_(from, m); else sync.receive(from, d, now()) },
+    restart: () => startWith(sync.state.players),
     stop() { clearInterval(timer); end.hide(); sync.leave() },
   }
 }

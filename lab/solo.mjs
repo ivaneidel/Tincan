@@ -21,7 +21,7 @@ const shot = async n => {
   if (wide.length) throw new Error(`${n} is too wide: ${wide.join(', ')}`)
 }
 const start = async () => { await p.click('.bar .solo'); await p.click(`[data-game=${key}]`) }
-const kept = who => p.evaluate(k => JSON.parse(localStorage.getItem(k)), `tincan.game.${key}.solo${who}`)
+const kept = async who => { const x = await p.evaluate(k => JSON.parse(localStorage.getItem(k)), `tincan.game.${key}.solo${who}`); return key === 'generala' ? { s: x } : x }
 try {
   await p.goto(`http://localhost:${port}/`)
   await p.evaluate(() => navigator.serviceWorker.ready)
@@ -58,6 +58,20 @@ try {
     await d.waitFilled(p, 6, 60000)
     await shot('63-solo-generala')
   }
+  // Giving up a game half way: cancelling changes nothing, confirming starts from zero and it can be played on.
+  await d.stopBot(p)
+  const old = (await kept('')).s.g
+  await p.click('.bar .restart')
+  await shot(`65-solo-${key}-restart`)
+  await p.click('dialog .pair .btn:not(.danger)')
+  await p.waitForTimeout(300)
+  check((await kept('')).s.g === old, 'cancelling keeps the game')
+  await p.click('.bar .restart')
+  await p.click('dialog .pair .danger')
+  await p.waitForTimeout(500)
+  const fresh = (await kept('')).s
+  check(fresh.g > old && (fresh.score ?? fresh.cards.flatMap(c => Object.values(c))).every(v => !v), 'ending it starts another from zero')
+  if (key === 'truco') await d.botTruco(p, 120, 0.1); else await d.botGenerala(p, 60)
   // The rest at speed: a person's pace would take many minutes.
   await p.evaluate(() => { const real = performance.now.bind(performance), from = real(); performance.now = () => from + (real() - from) * 12 })
   await p.waitForSelector('.end[open]', { timeout: 100000 })

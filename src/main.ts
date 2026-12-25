@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
+import { ArrowLeft, Bot, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, RotateCcw, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
 import { renderSVG } from 'uqr'
 import './style.css'
 import { GAMES } from './games'
@@ -146,6 +146,7 @@ function openSolo(key: string) {
     state: () => ({ ...offline, route: 'direct' }), sendFast: () => false, send: (_to, d) => { toMachine(d); return true },
     load: () => read(kept('')), save: s => write(kept(''), s), leave: () => void home(),
   })
+  view.el[0].append(iconButton(RotateCcw, t('newGame'), () => ask(t('newGame'), t('newGameAsk'), t('newGameYes'), () => { if (!gone) view.restart?.() }), 'restart'))
   show(key, ...view.el)
   leave = () => { gone = true; view.stop(); machine.stop() }
 }

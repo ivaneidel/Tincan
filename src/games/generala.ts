@@ -132,6 +132,7 @@ export function generalaScreen(o: Table): GameScreen {
   return {
     el: [bar.el, say, card, h('div', { className: 'tray' }, h('div', { className: 'dice' }, ...dice.map(d => d.el)), hint, go)],
     receive: (from, d) => sync.receive(from, d, now()),
+    restart: start,
     stop() { clearInterval(timer); end.hide(); sync.leave() },
   }
 }
