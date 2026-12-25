@@ -59,6 +59,11 @@ try {
   await shot(b, `52-truco${size}-teams-es`)
   for (const p of ps) if (await p.locator('[data-act=deal]').count()) { await p.click('[data-act=deal]'); break }
   await each(p => p.waitForFunction(() => document.querySelectorAll('.mano .naipe').length === 3))
+  const flying = await a.evaluate(() => document.getAnimations().filter(x => x.effect.target.classList?.contains('naipe')).length)
+  await a.waitForTimeout(size === 6 ? 420 : 250)
+  await a.screenshot({ path: `.lab/shots/70-deal${size}.png` })
+  await each(p => p.waitForFunction(() => !document.querySelector('.covered') && !document.getAnimations().some(x => x.effect.target.classList?.contains('naipe')), null, { timeout: 6000 }))
+  check(flying > 0, 'the cards are seen being dealt, and end up in place')
   const know = await each(p => d.truco(p)), hands = know.map(k => k.secret.cards)
   check(new Set(hands.flat()).size === size * 3, `${size} hands of three, no card twice`)
   check(know.filter(k => k.secret.deck).length === 1, "only the dealer's phone holds the whole deal")

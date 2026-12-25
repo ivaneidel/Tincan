@@ -195,6 +195,7 @@ dialog { overflow-y: auto; }
 .naipe b { position: absolute; top: 9%; left: 11%; font-size: calc(var(--w) * .27); line-height: 1; } .naipe b.low { top: auto; left: auto; bottom: 9%; right: 11%; rotate: 180deg; }
 .pinta { position: absolute; top: 4%; left: 10%; right: 10%; display: flex; gap: 10%; } .pinta.low { top: auto; bottom: 4%; } .pinta i { flex: 1; height: 1.5px; background: currentColor; }
 .oro { color: #a86400; } .copa { color: #b0281d; } .espada { color: #1f4f96; } .basto { color: #24703a; }
+.naipe.covered::after { content: ''; position: absolute; inset: -1px; border: 1px solid #f4ead0; border-radius: inherit; background: repeating-linear-gradient(45deg, #8c2f2a 0 4px, #a5433a 4px 8px); }
 .naipe.back { border-color: #f4ead0; background: repeating-linear-gradient(45deg, #8c2f2a 0 4px, #a5433a 4px 8px); }
 
 .felt { flex: 1; min-height: 0; position: relative; margin: 0 10px; border-radius: 22px; background: color-mix(in srgb, #2f7a55 24%, var(--bg)); container-type: size; }

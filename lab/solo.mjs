@@ -60,6 +60,8 @@ try {
   }
   // Giving up a game half way: cancelling changes nothing, confirming starts from zero and it can be played on.
   await d.stopBot(p)
+  // The careless bot may have lost already; the result box would cover the button.
+  if (await p.locator('.end[open]').count()) await p.click('.end .bar .icon-btn')
   const old = (await kept('')).s.g
   await p.click('.bar .restart')
   await shot(`65-solo-${key}-restart`)

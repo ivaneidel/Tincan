@@ -48,7 +48,7 @@ export function trucoMachine(seat: Seat): Machine {
   const me = () => p.sync.state.players.indexOf(MACHINE)
   let secret = (seat.load() ?? { key: '', cards: null, deck: null }) as { key: string; cards: number[] | null; deck: number[][] | null }
   const keep = (s: typeof secret) => { secret = s; seat.save(s) }
-  const pause = (s: Truco) => (s.phase === 'kings' ? s.kings.length * KINGS_MS + 1800 : s.phase === 'end' ? 4000 : s.phase === 'show' ? 300 : 800 + Math.random() * 900)
+  const pause = (s: Truco) => (s.phase === 'kings' ? s.kings.length * KINGS_MS + 1800 : s.phase === 'end' ? 4000 : s.phase === 'show' ? 300 : 800 + Math.random() * 900 + (s.hand?.said.length || s.hand?.tricks[0].plays.length ? 0 : 900))
   const p = player<Truco>(seat, noTruco, trucoRules, pause, (s, set) => {
     const at = me()
     if (at < 0 || s.phase === 'over') return

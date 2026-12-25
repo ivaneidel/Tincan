@@ -60,6 +60,42 @@ export function trucoScreen(o: Table): GameScreen {
   const chosen = new Set<string>()
   let choosing = false
 
+  // ── Dealing, as seen ─────────────────────────────────────
+  // Only for show: the real cards are already in place and usable while they seem to fly in.
+  let feltDealt = dealKey(sync.state), handDealt = feltDealt, dealtAt = 0
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  function flyIn(cards: HTMLElement[], at: number, s: Truco, flip: boolean) {
+    const N = s.players.length, from = felt.children[s.dealer]?.querySelector('.chip')?.getBoundingClientRect()
+    if (!from || calm.matches) return
+    const each = N === 2 ? 120 : N === 4 ? 80 : 58, turn = (at - s.dealer - 1 + N) % N
+    cards.forEach((card, round) => {
+      const to = card.getBoundingClientRect(), x = from.x + from.width / 2 - to.x - to.width / 2, y = from.y + from.height / 2 - to.y - to.height / 2
+      // My cards may come a moment after the others were drawn; then they catch up.
+      const delay = Math.max(round * 90, (round * N + turn) * each - (now() - dealtAt)), spin = (round - 1) * 50 + 140
+      card.animate([{ transform: `translate(${x}px, ${y}px) rotate(${spin}deg) scale(.45)`, opacity: 0 }, { opacity: 1, offset: 0.15 }, { transform: 'none', opacity: 1 }],
+        { duration: 340, delay, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'backwards' })
+      if (!flip) return
+      card.classList.add('covered')
+      card.animate([{ transform: 'none' }, { transform: 'rotateY(90deg)' }], { duration: 110, delay: delay + 340, easing: 'ease-in' }).onfinish = () => {
+        card.classList.remove('covered')
+        card.animate([{ transform: 'rotateY(90deg)' }, { transform: 'none' }], { duration: 130, easing: 'ease-out' })
+      }
+    })
+  }
+  function showDeal(s: Truco) {
+    const key = dealKey(s)
+    if (s.phase !== 'play' || s.k === 0) return
+    const fresh = s.duel === 0 && s.hand!.tricks[0].plays.length === 0
+    if (feltDealt !== key) {
+      feltDealt = key; dealtAt = now()
+      if (fresh) s.players.forEach((_, i) => flyIn([...felt.children[i].querySelectorAll<HTMLElement>('.plays .naipe')], i, s, false))
+    }
+    if (handDealt !== key && hand.children.length) {
+      handDealt = key
+      if (fresh) flyIn([...hand.children] as HTMLElement[], seat(), s, true)
+    }
+  }
+
   /** Redraws a part only when what it shows has changed, so taps and animations are not interrupted. */
   const drawn = new Map<HTMLElement, string>()
   const put = (el: HTMLElement, key: unknown, make: () => (Node | false | null)[]) => {
@@ -150,6 +186,7 @@ export function trucoScreen(o: Table): GameScreen {
       el.onclick = () => { if (!allowed(sync.state, seat()).has('play')) return; if (lifted === c) act({ a: 'play', card: c }); else { lifted = c; render() } }
       return el
     })))
+    showDeal(s)
     say.textContent = status(s, me, can, kingsOver, mine && !cards)
     say.classList.toggle('mine', can.size > 0 && (can.has('play') || can.has('quiero') || can.has('points')))
     put(calls, [[...can], hd && nextTruco(hd), s.phase, nextDealer(s), nextIsDuel(s), kingsOver, me, !!cards, substitute(s, me)?.text, s.k, hd?.envido.claims.length], () => buttons(s, me, can, kingsOver))
