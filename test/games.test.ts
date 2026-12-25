@@ -31,13 +31,13 @@ class Room<T> {
 
 describe('Generala', () => {
   const p = (cat: any, dice: number[], r = 2, card: Card = blank) => points(cat, dice, r, card)
-  test('scores match generala-v4', () => {
+  test('scores match generala-v4, but a crossed out Generala does not open Double', () => {
     expect([p('ones', [1, 1, 2, 3, 1]), p('sixes', [6, 6, 1, 2, 3]), p('fours', [1, 2, 3, 5, 6])]).toEqual([3, 12, 0])
     expect([p('straight', [3, 1, 2, 5, 4]), p('straight', [2, 3, 4, 5, 6], 1), p('straight', [1, 3, 4, 5, 6])]).toEqual([20, 25, 0])
     expect([p('full', [2, 2, 3, 3, 3]), p('full', [2, 2, 3, 3, 3], 1), p('full', [3, 3, 3, 3, 3])]).toEqual([30, 35, 0])
     expect([p('poker', [4, 4, 4, 4, 1]), p('poker', [4, 4, 4, 4, 4], 1), p('poker', [4, 4, 4, 1, 1])]).toEqual([40, 45, 0])
     expect([p('generala', [5, 5, 5, 5, 5]), p('generala', [5, 5, 5, 5, 5], 1)]).toEqual([50, 60])
-    expect([p('double', [5, 5, 5, 5, 5]), p('double', [5, 5, 5, 5, 5], 3, { ...blank, generala: 50 })]).toEqual([0, 100])
+    expect([p('double', [5, 5, 5, 5, 5]), p('double', [5, 5, 5, 5, 5], 3, { ...blank, generala: 50 }), p('double', [5, 5, 5, 5, 5], 3, { ...blank, generala: 0 })]).toEqual([0, 100, 0])
   })
   test('crossing out is only allowed after the third roll, and held dice stay', () => {
     let s = roll(newGame(1, ['0', '1'], 0), () => 0)

@@ -60,7 +60,7 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 |---|---|---|
 | Pong, two players | fast | The player the ball flies towards |
 | Truco, 2, 4 or 6 | reliable | Whoever the rules let act; the dealer's phone deals |
-| Generala | reliable | The player in turn; rules as in generala-v4 of html-games |
+| Generala | reliable | The player in turn; rules as in generala-v4 of html-games, but Double needs a Generala really scored |
 | Shapes | reliable | Each phone times its own player; the lowest time wins |
 
 - **Shapes and lag:** the first message to arrive would favour the better line. Instead each phone counts from the moment it showed the board, and both build the same board from a shared number.
@@ -69,6 +69,6 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 - **Truco never hints:** buttons follow from what the rules allow at that moment, never from the cards, so an impossible claim can be made and is caught later.
 - **End of a game:** only the winners can start another. If they have all left, anyone can.
 - **Playing alone** (`machine.ts`): the opponent sits at the table as an ordinary second player and gets only the messages another phone would, so it never sees your cards.
-  - Generala: the exact best expected total for every set of open rows, about 169 points a game.
+  - Generala: the exact best expected total for every set of open rows, about 160 points a game.
   - Truco: imagines a couple of hundred hands you could hold, given what you played and said, and compares moves by the chance of winning the match. It never lies about its points.
 - **Trust:** the phone that deals knows every card, though the app never shows them. A modified app could cheat at dice or times. These games are for people who know each other.

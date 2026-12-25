@@ -1,6 +1,6 @@
 import { readPlayers, type Rules } from './sync'
 
-/** Same rules as generala-v4 in html-games. */
+/** Same rules as generala-v4 in html-games, except that Double needs a Generala really scored, not crossed out. */
 export const CATS = ['ones', 'twos', 'threes', 'fours', 'fives', 'sixes', 'straight', 'full', 'poker', 'generala', 'double'] as const
 export type Cat = (typeof CATS)[number]
 export type Card = Record<Cat, number | null>
@@ -36,7 +36,7 @@ export function points(cat: Cat, dice: number[], roll: number, card: Card): numb
     case 'full': return counts.includes(3) && counts.includes(2) ? 30 + served : 0
     case 'poker': return counts.some(c => c >= 4) ? 40 + served : 0
     case 'generala': return five ? (roll === 1 ? 60 : 50) : 0
-    default: return five && card.generala !== null ? 100 : 0
+    default: return five && card.generala ? 100 : 0
   }
 }
 
