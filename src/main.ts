@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, QrCode, RotateCcw, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
+import { ArrowLeft, Bot, Camera, Check, CheckCheck, Clock, Copy, Gamepad2, MessageCircle, QrCode, RotateCcw, ScanLine, SendHorizontal, Settings, Trash2, UserPlus, Users, X } from 'lucide'
 import { renderSVG } from 'uqr'
 import './style.css'
 import { GAMES } from './games'
@@ -63,11 +63,20 @@ function openGroups() {
     lines: id => update('messages', id),
     app: (id, member, channel, data) => (channel === VOICE ? voice.note(id, member, data) : gameData(id, member, channel, data)),
     sound: (id, member, stream) => voice.heard(id, member, stream),
-  })
+    contact: c => void addPrivate(c),
+    entered: (waiting, id) => { if (waitingFor === waiting) void chat(id) },
+  }, pool)
+}
+
+/** The code I just used, while its screen is open. */
+let waitingFor = ''
+async function addPrivate(c: Pick<Contact, 'id' | 'name' | 'role' | 'root'>) {
+  if (!people.has(c.id)) openLink(await store.addContact(c))
+  update('state', c.id)
 }
 
 /** A conversation is with a contact or a group; both have ids that never clash. */
-const titleOf = (id: string) => groups.get(id)?.name || (people.has(id) ? nameOf(people.get(id)!) : t('friend'))
+const titleOf = (id: string) => groups.get(id)?.name || (groups.get(id)?.state === 'joining' ? t('aGroup') : '') || (people.has(id) ? nameOf(people.get(id)!) : t('friend'))
 const memberName = (g: Group, pk: string) => g.members.find(m => m.pk === pk)?.name || groups.contactOf(g.id, pk)?.name || t('friend')
 const everyLink = () => [...links.values(), ...groups.everyLink()]
 
@@ -192,9 +201,11 @@ function pickGame(id: string) {
   })))
 }
 
+const joinStage = (g: Group) => (g.door?.full ? 'joinFull' : (g.door?.until ?? 0) < Date.now() ? 'joinExpired' : 'joinWaiting')
 function groupStatus(g: Group): string {
   if (g.state === 'invited') return fill(t('invitedYou'), g.members[0]?.name || t('friend'))
   if (g.state === 'closed') return t('closed')
+  if (g.state === 'joining') return t(joinStage(g))
   const others = groups.others(g)
   if (!others.length) return t('alone')
   if (!pool.connected && stateOf(g.id).route === 'offline') return t('noNetwork')
@@ -219,7 +230,7 @@ async function home() {
     h('button', { className: 'btn', type: 'button', onclick: () => scan() }, icon(ScanLine), t('scanCode')))
   const some = people.size > 0 || groups.visible().length > 0
   show('home',
-    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), iconButton(Bot, t('solo'), pickSolo, 'solo'), people.size > 0 && iconButton(Users, t('newGroup'), () => newGroup(), 'new-group'), iconButton(Settings, t('settings'), settings, 'settings')),
+    h('header', { className: 'bar' }, h('h1', {}, 'Tincan'), iconButton(Bot, t('solo'), pickSolo, 'solo'), iconButton(Users, t('newGroup'), () => newGroup(), 'new-group'), iconButton(Settings, t('settings'), settings, 'settings')),
     some ? list : h('section', { className: 'empty' }, line('direct', false),
       h('h2', {}, t('emptyTitle')), h('p', {}, t('emptyText')), nameField(),
       h('button', { className: 'btn quiet', type: 'button', onclick: pickSolo }, icon(Bot, 20), t('solo'))),
@@ -250,16 +261,21 @@ const subBar = (title: string, back: () => void = home) => h('header', { classNa
 
 // ── Pairing ─────────────────────────────────────────────────
 
-function showCode() {
-  const host = hostInvite(pool, prefs.name, p => void addPaired(p))
-  const url = `${location.origin}${location.pathname}#j=${encodeInvite(host.invite)}`
+/** The QR and the button that copies the same thing as a link. */
+function codeOf(url: string) {
   const qr = h('div', { className: 'qr', role: 'img', 'aria-label': 'QR' })
   qr.innerHTML = renderSVG(url, { ecc: 'M', border: 3 })
-  const status = h('p', { className: 'wait', role: 'status' })
   const copy = h('button', { className: 'btn quiet', type: 'button', onclick: async () => {
     try { await navigator.clipboard.writeText(url) } catch { return }
     copy.replaceChildren(icon(Check, 18), t('copied'))
   } }, icon(Copy, 18), t('copyLink'))
+  return [qr, copy] as const
+}
+
+function showCode() {
+  const host = hostInvite(pool, prefs.name, p => void addPaired(p))
+  const url = `${location.origin}${location.pathname}#j=${encodeInvite(host.invite)}`
+  const status = h('p', { className: 'wait', role: 'status' }), [qr, copy] = codeOf(url)
   show('code', subBar(t('showCode')), h('section', { className: 'center' }, h('h2', {}, t('showTitle')), qr, status,
     h('p', { className: 'muted' }, t('showText')), copy, h('p', { className: 'muted small' }, t('linkWarning'))))
   const draw = () => { status.textContent = t(pool.connected ? 'waiting' : 'noRelay'); status.classList.toggle('bad', !pool.connected) }
@@ -275,7 +291,7 @@ function scan() {
   const take = (text: string) => {
     const invite = decodeInvite(text)
     if (!invite) { note.textContent = t('badCode'); return false }
-    join(invite)
+    if (invite.group) askJoin(invite); else join(invite)
     return true
   }
   const photo = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: async () => {
@@ -313,8 +329,49 @@ function join(invite: Invite) {
 }
 
 function askJoin(invite: Invite) {
-  show('joining', subBar(t('scanCode')), h('section', { className: 'center' }, line('relay', false), h('h2', {}, t('joinAsk')), nameField(),
-    h('button', { className: 'btn primary', type: 'button', onclick: () => join(invite) }, t('join'))))
+  history.replaceState(null, '', location.pathname + location.search)
+  const go = invite.group ? async () => chat(await groups.knock(invite, prefs.name)) : () => join(invite)
+  show('joining', subBar(t('scanCode')), h('section', { className: 'center' }, invite.group ? icon(Users, 48) : line('relay', false), h('h2', {}, t(invite.group ? 'joinGroupAsk' : 'joinAsk')),
+    ...(invite.group ? [h('p', { className: 'muted small' }, t('joinNote'))] : []), nameField(),
+    h('button', { className: 'btn primary', type: 'button', onclick: go }, t('join'))))
+}
+
+/** After using a group's code. One can leave this screen: the request stays, and so does this row at home. */
+function waitAtDoor(id: string) {
+  const g = groups.get(id)
+  if (!g) return void home()
+  const title = h('h2', { role: 'status' }), text = h('p', { className: 'muted' }), started = Date.now()
+  show('joining', subBar(t('aGroup')), h('section', { className: 'center' }, line('relay', true), title, text,
+    h('button', { className: 'btn quiet', type: 'button', onclick: async () => { await groups.leave(id); await home() } }, t('joinCancel'))))
+  const draw = () => {
+    const now = groups.get(id)
+    if (!now) return
+    const stage = joinStage(now)
+    title.textContent = t(stage === 'joinWaiting' ? 'joining' : stage)
+    text.textContent = stage === 'joinWaiting' && Date.now() - started > 6000 ? t('joinAway') : ''
+  }
+  waitingFor = id
+  const timer = setInterval(draw, 1000)
+  update = draw
+  leave = () => { waitingFor = ''; clearInterval(timer) }
+  draw()
+}
+
+/** Creator: a code that lets anyone in, until the group is full, a day has passed or it is turned off. */
+async function groupCode(id: string) {
+  const code = await groups.openDoor(id), g = groups.get(id)
+  if (!code || !g) return
+  const [qr, copy] = codeOf(`${location.origin}${location.pathname}#j=${code}`), status = h('p', { className: 'wait', role: 'status' })
+  show('code', subBar(g.name, () => chat(id)), h('section', { className: 'center' }, h('h2', {}, t('groupCodeTitle')), qr, status, h('p', { className: 'muted' }, t('groupCodeText')), copy,
+    h('button', { className: 'btn quiet', type: 'button', onclick: async () => { await groups.closeDoor(id); await chat(id) } }, t('groupCodeOff'))))
+  const draw = () => {
+    const now = groups.get(id)
+    if (!now) return
+    const names = groups.others(now).map(m => m.name || t('friend'))
+    status.textContent = names.length ? t('groupInside').replace('{n}', String(names.length + 1)).replace('{name}', names.join(', ')) : t('groupCodeWait')
+  }
+  update = draw
+  draw()
 }
 
 // ── Chat ────────────────────────────────────────────────────
@@ -326,6 +383,7 @@ const MARKS = { queued: Clock, sent: Check, delivered: CheckCheck }
 async function chat(id: string) {
   const g = groups.get(id), contact = people.get(id), link = links.get(id)
   if (g?.state === 'invited') return invitedScreen(g)
+  if (g?.state === 'joining') return waitAtDoor(id)
   if (!g && (!contact || !link)) return home()
   const rowsNow = async (): Promise<Row[]> => {
     const now = groups.get(id)
@@ -448,19 +506,22 @@ async function newGroup() {
   const who = await chooser(MAX_GROUP - 1)
   const name = h('input', { type: 'text', maxLength: MAX_NAME, autocomplete: 'off', required: true, oninput: () => check() })
   const go = h('button', { className: 'btn primary', disabled: true }, t('create'))
-  const check = () => { go.disabled = !name.value.trim() || !who.chosen.size }
+  const check = () => { go.disabled = !name.value.trim() }
   who.onChange(check)
   show('new-group', subBar(t('newGroup')), h('form', { className: 'form', onsubmit: async (e: Event) => {
     e.preventDefault()
     go.disabled = true
-    await chat((await groups.create(name.value, prefs.name, [...who.chosen])).id)
+    const g = await groups.create(name.value, prefs.name, [...who.chosen])
+    // With nobody chosen, the code is the only way in.
+    if (who.chosen.size) await chat(g.id); else await groupCode(g.id)
   } }, h('label', { className: 'field' }, h('span', {}, t('groupName')), name),
-    h('fieldset', { className: 'ticks' }, h('legend', {}, t('groupWho')), ...who.list), h('p', { className: 'muted small' }, t('groupNote')), go))
+    ...(prefs.name ? [] : [nameField()]),
+    ...(who.list.length ? [h('fieldset', { className: 'ticks' }, h('legend', {}, t('groupWho')), ...who.list)] : []), h('p', { className: 'muted small' }, t('groupCodeLater')), h('p', { className: 'muted small' }, t('groupNote')), go))
 }
 
 function invitedScreen(g: Group) {
   const by = fill(t('invitedYou'), g.members[0]?.name || t('friend'))
-  show('joining', subBar(g.name), h('section', { className: 'center' }, icon(Users, 48), h('h2', {}, by), h('p', { className: 'muted small' }, t('groupNote')), nameField(),
+  show('joining', subBar(g.name), h('section', { className: 'center' }, icon(Users, 48), h('h2', {}, by), h('p', { className: 'muted small' }, t('joinNote')), nameField(),
     h('button', { className: 'btn primary', type: 'button', onclick: async () => { await groups.accept(g.id, prefs.name); await chat(g.id) } }, t('accept')),
     h('button', { className: 'btn quiet', type: 'button', onclick: async () => { await groups.decline(g.id); await home() } }, t('decline'))))
   void groups.read(g.id)
@@ -471,17 +532,20 @@ function groupDetails(id: string) {
   if (!g?.me) return
   const boss = groups.isCreator(g) && g.state === 'open'
   const code = (pk: string) => { const c = groups.contactOf(id, pk); if (!c) return ''; const s = safetyCode(c.root); return `${s.slice(0, 3)} ${s.slice(3)}` }
-  const row = (name: string, small: string, side: string, onRemove?: () => void) => h('li', {}, h('span', { className: 'who' }, h('strong', {}, name), h('small', {}, small)), h('span', { className: 'code' }, side),
-    onRemove && iconButton(X, fill(t('removeMember'), name), onRemove))
+  const row = (name: string, small: string, side: string, onRemove?: () => void, onWrite?: () => void) => h('li', {}, h('span', { className: 'who' }, h('strong', {}, name), h('small', {}, small)), h('span', { className: 'code' }, side),
+    onWrite && iconButton(MessageCircle, fill(t('writePrivately'), name), onWrite, 'write'),
+    onRemove && iconButton(X, fill(t('removeMember'), name), onRemove, 'remove'))
   const d = sheet(g.name, h('ul', { className: 'members' },
     ...g.members.map(m => {
       const me = m.pk === g.me!.pk, link = groups.linkTo(id, m.pk), name = me ? t('you') : m.name || t('friend')
       const about = [m.pk === g.creator && t('creator'), !me && link && statusText(link.state)].filter(Boolean).join(' · ')
-      return row(name, about, me ? '' : code(m.pk), boss && !me ? () => { d.close(); ask(fill(t('removeMember'), name), '', t('removeYes'), () => groups.remove(id, m.pk)) } : undefined)
+      return row(name, about, me ? '' : code(m.pk), boss && !me ? () => { d.close(); ask(fill(t('removeMember'), name), '', t('removeYes'), () => groups.remove(id, m.pk)) } : undefined,
+        me || g.state !== 'open' ? undefined : async () => { d.close(); const c = await groups.writePrivately(id, m.pk); if (c) { await addPrivate(c); await chat(c.id) } })
     }),
     ...g.asked.map(c => row(titleOf(c), t('groupAsked'), '', () => { d.close(); void groups.cancelInvite(id, c) }))),
     h('p', { className: 'muted small' }, t('groupSafety')),
-    boss && h('button', { className: 'btn', type: 'button', onclick: () => { d.close(); void addPeople(id) } }, icon(UserPlus, 18), t('addPeople')),
+    boss && groups.room(g) > 0 && h('button', { className: 'btn primary', type: 'button', onclick: () => { d.close(); void groupCode(id) } }, icon(QrCode, 18), t('groupCode')),
+    boss && people.size > 0 && h('button', { className: 'btn', type: 'button', onclick: () => { d.close(); void addPeople(id) } }, icon(UserPlus, 18), t('addPeople')),
     h('button', { className: 'btn danger', type: 'button', onclick: () => {
       d.close()
       ask(t('leaveGroup'), t('leaveAsk') + (groups.isCreator(g) ? ' ' + t('leaveCreator') : ''), t('leaveYes'), async () => { await groups.leave(id); forgetGames(id); await home() })
@@ -595,7 +659,7 @@ async function claim(steal = false) {
     held = true
     await start()
     await new Promise(() => {})
-  }).catch(() => { if (groups) everyLink().forEach(l => l.stop(false)); links.clear(); pool?.close() })
+  }).catch(() => { if (groups) { everyLink().forEach(l => l.stop(false)); groups.stop() } links.clear(); pool?.close() })
   if (held) { leave(); leave = () => {} }
   notice('otherTab', 'otherTabText', h('button', { className: 'btn primary', type: 'button', onclick: () => held ? location.reload() : claim(true) }, t('useHere')))
 }

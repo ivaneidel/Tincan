@@ -48,7 +48,7 @@ try {
   await each(p => d.stopBot(p)); await each(p => p.click('.end .btn:not(.primary)')); check(!await a.$('.end'), 'the box leads back to the chat')
 
   await e.click('.peer'); await e.click('dialog .btn.danger'); await e.click('dialog .btn.danger'); await e.waitForSelector('.home'); await d.waitText(a, '.peer small', 'of 5'); check(true, 'Eli leaves and the others see it')
-  await a.click('.peer'); await a.click('.members li:has-text("Dani") .icon-btn'); await a.click('dialog .btn.danger'); await dd.waitForFunction(() => document.querySelector('.composer').hidden); check(true, 'Ana removes Dani, whose chat closes')
+  await a.click('.peer'); await a.click('.members li:has-text("Dani") .remove'); await a.click('dialog .btn.danger'); await dd.waitForFunction(() => document.querySelector('.composer').hidden); check(true, 'Ana removes Dani, whose chat closes')
   await b.reload(); await d.openGroup(b); await d.waitText(b, '.peer small', 'de 4'); await d.say(a, 'just us'); await d.waitHeard(b, 3); check(true, 'a reload keeps the group')
   await d.home(a); await a.waitForTimeout(200); await shot(a, '40-home')
   check(!errors.length, 'no page errors' + errors.join(' | ')); console.log('PASS groups')

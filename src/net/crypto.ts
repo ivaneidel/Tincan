@@ -25,7 +25,7 @@ const unb64url = (s: string) => unb64(s.replace(/-/g, '+').replace(/_/g, '/'))
 
 export const randomId = (n = 8) => bytesToHex(randomBytes(n))
 
-export interface Invite { publicKey: Uint8Array; secret: Uint8Array }
+export interface Invite { publicKey: Uint8Array; secret: Uint8Array; group?: boolean }
 export interface OwnInvite extends Invite { privateKey: Uint8Array }
 
 export function createInvite(): OwnInvite {
@@ -33,10 +33,10 @@ export function createInvite(): OwnInvite {
   return { privateKey: secretKey, publicKey, secret: randomBytes(16) }
 }
 
-const VERSION = 1
+const PERSON = 1, GROUP = 2
 
 export function encodeInvite(i: Invite): string {
-  return b64url(concatBytes(Uint8Array.of(VERSION), i.publicKey, i.secret))
+  return b64url(concatBytes(Uint8Array.of(i.group ? GROUP : PERSON), i.publicKey, i.secret))
 }
 
 /** Accepts the bare code or any link carrying it as `#j=…`. */
@@ -44,8 +44,8 @@ export function decodeInvite(text: string): Invite | null {
   const code = /(?:#j=)?([A-Za-z0-9_-]{66})$/.exec(text.trim())?.[1]
   if (!code) return null
   const bytes = unb64url(code)
-  if (bytes.length !== 49 || bytes[0] !== VERSION) return null
-  return { publicKey: bytes.slice(1, 33), secret: bytes.slice(33) }
+  if (bytes.length !== 49 || (bytes[0] !== PERSON && bytes[0] !== GROUP)) return null
+  return { publicKey: bytes.slice(1, 33), secret: bytes.slice(33), ...(bytes[0] === GROUP ? { group: true } : {}) }
 }
 
 /** Key that lets the scanner say who it is. Anyone who saw the QR has it. */
@@ -102,4 +102,8 @@ export function memberKeys(): { pk: string; sk: Uint8Array } {
 /** Any two members derive their own key from the member list; whoever introduced them cannot. */
 export function memberRoot(sk: Uint8Array, theirPk: string, group: string): Uint8Array {
   return hkdf(sha256, x25519.getSharedSecret(sk, unb64(theirPk)), utf8ToBytes(group), utf8ToBytes('tincan/1/group'), 32)
+}
+/** For two members who want to write to each other outside the group. Both can derive it without asking. */
+export function privateRoot(sk: Uint8Array, theirPk: string, group: string): Uint8Array {
+  return hkdf(sha256, x25519.getSharedSecret(sk, unb64(theirPk)), utf8ToBytes(group), utf8ToBytes('tincan/1/private'), 32)
 }

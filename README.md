@@ -5,6 +5,7 @@ Chat and games between phones, with no account and no server of ours. Two phones
 **Open it:** https://ivaneidel.github.io/Tincan/
 
 - **Chat** with one person or a group of up to 6. Messages wait up to 7 days for someone who is away.
+- **Groups** open to anyone with their QR or link, also people who have never met.
 - **Push to talk** in any chat or game, live between phones.
 - **Games:** Truco for 2, 4 or 6, Pong with live latency, Generala, and Shapes (first to tap the right one).
 - **Alone:** Truco and Generala against the machine, also without a connection.

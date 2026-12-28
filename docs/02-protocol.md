@@ -124,6 +124,32 @@ sequenceDiagram
     B->>C: The same message, sealed for Caro
 ```
 
+### Joining with a code
+
+```mermaid
+sequenceDiagram
+    participant C as Caro, new to everyone
+    participant R as Public relays
+    participant A as Ana, creator
+    Note over A: The group's code: a public key and a secret, valid for 24 hours
+    A-->>C: QR on screen, or a link sent by any other app
+    C->>C: Make a key pair for this group only
+    C->>R: Request, sealed with the secret: public key and name
+    Note over R: Kept for whenever Ana opens the app
+    R->>A: Request
+    A->>A: Is there room, and is the code still on?
+    A->>R: Welcome, which only Caro can open: group id, name, Ana's key
+    R->>C: Welcome
+    A->>C: Member list, as above, and to everyone else too
+    Note over A,C: Caro and every member derive their own keys and connect
+```
+
+- The code lets in anyone who has it, so it ends after 24 hours, when the group is full, when it is turned off, or when someone is put out.
+- Each request is honoured once. Old ones still on the relays let nobody back in.
+- **Writing privately:** two members derive one more key from the same key pairs, and it becomes an ordinary contact on both phones. The creator is not involved.
+
+### Rules
+
 - A group of 6 is 15 ordinary links, 5 on each phone. Each has its own route, so some members may be direct while others use relays.
 - Only the creator changes the list, and the highest version wins. If the creator leaves, the group goes on with a fixed list.
 - Invitations, lists and goodbyes are numbered and confirmed like messages, so they also reach people who were away.

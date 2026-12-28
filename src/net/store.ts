@@ -32,8 +32,10 @@ export interface Group {
   asked: string[]
   /** Members who said goodbye, in case an older list still names them. */
   gone: string[]
-  /** invited: waiting for my answer. closed: I was removed. left: I am leaving. */
-  state: 'invited' | 'open' | 'closed' | 'left'
+  /** invited: waiting for my answer. joining: I used a code and wait to be let in. closed: I was removed. left: I am leaving. */
+  state: 'invited' | 'joining' | 'open' | 'closed' | 'left'
+  /** The group's code. The creator has `sk` and lets people in; someone joining has only what the code says. */
+  door?: { pk: string; secret: string; sk?: Uint8Array; until: number; /** Creator: who already used it. Joiner: that the request is waiting on the relays. */ seen: string[]; full?: boolean }
   /** The contact who invited me. */
   via?: string
   unread: number

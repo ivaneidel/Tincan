@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, expect, test } from 'vitest'
-import { b64, createInvite, deriveRoot, pairId, safetyCode, unb64, type Role } from '../src/net/crypto'
+import { b64, createInvite, decodeInvite, deriveRoot, pairId, safetyCode, unb64, type Role } from '../src/net/crypto'
 import { Groups, MAX_GROUP } from '../src/net/groups'
 import { Link, TIMING, type Timing } from '../src/net/link'
 import { Store } from '../src/net/store'
@@ -17,13 +17,13 @@ let live: Phone[] = [], n = 0
 afterEach(() => { live.forEach(p => p.off()); live = [] })
 
 class Phone {
-  view; store!: Store; groups!: Groups; links = new Map<string, Link>(); ids = new Map<string, string>()
+  view; store!: Store; groups!: Groups; links = new Map<string, Link>(); entered = ''; asked: string[] = []; ids = new Map<string, string>()
   constructor(readonly name: string, cloud: Cloud) { this.view = cloud.view(); live.push(this) }
   async init() { this.store = await Store.open('g' + n++); await this.on(); return this }
   async on() {
     this.view.up = true
     this.groups = new Groups(this.store, (c, on) => new Link(c, this.view, this.store, [], on, fast, false),
-      (id, x) => this.links.get(id)!.sendControl(x), { changed() {}, lines() {}, app() {} })
+      (id, x) => this.links.get(id)!.sendControl(x), { changed() {}, lines() {}, app() {}, entered: (_w, id) => { this.entered = id }, contact: c => { this.asked.push(c.id); if (!this.links.has(c.id)) void this.store.addContact(c).then(x => this.openContact(x)) } }, this.view)
     for (const c of await this.store.contacts()) if (!c.group) this.openContact(c)
     await this.groups.load()
   }
@@ -31,7 +31,7 @@ class Phone {
     const l = new Link(c, this.view, this.store, [], { state() {}, message() {}, marks() {}, app() {}, control: x => this.groups.fromContact(c.id, x) }, fast, false)
     this.links.set(c.id, l); l.start()
   }
-  off() { this.links.forEach(l => l.stop(false)); this.groups?.everyLink().forEach(l => l.stop(false)); this.links.clear(); this.view.up = false }
+  off() { this.groups?.stop(); this.links.forEach(l => l.stop(false)); this.groups?.everyLink().forEach(l => l.stop(false)); this.links.clear(); this.view.up = false }
   get g() { return this.groups.visible()[0] }
   names() { return this.g?.members.map(m => m.name).sort().join() }
   async texts() { return (await this.store.lines(this.g.id)).map(l => l.text) }
@@ -120,4 +120,51 @@ test('contacts and messages from the previous version survive the upgrade', asyn
     r.onsuccess = () => { const tx = r.result.transaction(['contacts', 'messages'], 'readwrite'); tx.objectStore('contacts').put({ id: 'c', name: 'Beto', role: 0, root, created: 1, outSeq: 1, outAck: 0, inSeq: 1, unread: 1, lastAt: 1 }); tx.objectStore('messages').put({ contact: 'c', dir: 'out', seq: 1, at: 1, text: 'hola' }); tx.objectStore('messages').put({ contact: 'c', dir: 'in', seq: 1, at: 2, text: 'chau' }); tx.oncomplete = () => { r.result.close(); ok() } } })
   const s = await Store.open(name)
   expect((await s.contacts())[0]).toMatchObject({ name: 'Beto', outSeq: 1, unread: 1 }); expect((await s.messages('c')).map(m => m.text)).toEqual(['hola', 'chau']); expect(await s.groups()).toEqual([])
+})
+
+const door = async (p: Phone) => decodeInvite((await p.groups.openDoor(p.g.id))!)!
+test('strangers join with one code, and all end up connected to each other', async () => {
+  const cloud = new Cloud(seeded(8)), ps = await Promise.all(['Ana', 'Beto', 'Caro', 'Dani'].map(x => new Phone(x, cloud).init())), [a, b, c, d] = ps
+  Object.assign(cloud, { loss: 0.15, duplicate: 0.2, maxDelay: 20 })
+  await a.groups.create('Asado', 'Ana', []); const code = await door(a); expect(code.group).toBe(true)
+  await Promise.all([b, c, d].map(p => p.groups.knock(code, p.name)))
+  await until(() => ps.every(p => p.g?.state === 'open' && p.names() === 'Ana,Beto,Caro,Dani'), 'everyone in', 25_000)
+  for (const p of ps) expect((await p.store.contacts()).filter(x => !x.group).length).toBe(0)
+  await d.groups.say(d.g.id, 'hola a todos'); for (const p of ps) await until(async () => (await p.texts()).includes('hola a todos'), p.name)
+  expect(b.entered).toBe(a.g.id); for (const post of cloud.posts) expect(atob(post)).not.toMatch(/Asado|Beto/)
+}, 40_000)
+test('a link works though the two are never online together', async () => {
+  const cloud = new Cloud(), a = await new Phone('Ana', cloud).init(), b = await new Phone('Beto', cloud).init()
+  await a.groups.create('Asado', 'Ana', []); const code = await door(a); a.off()
+  await b.groups.knock(code, 'Beto'); await until(() => cloud.posts.length > 0, 'the request is left'); await sleep(100); expect(b.g.state).toBe('joining'); b.off()
+  await a.on(); await until(() => a.names() === 'Ana,Beto', 'Ana lets him in'); await sleep(200); a.off()
+  await b.on(); await until(() => b.g?.state === 'open' && b.names() === 'Ana,Beto', 'Beto finds out')
+})
+test('a full group says so, and turning the code off or putting someone out ends it', async () => {
+  const cloud = new Cloud(), ps = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(x => new Phone(x, cloud).init())), a = ps[0]
+  await a.groups.create('Asado', 'A', []); const code = await door(a)
+  await Promise.all(ps.slice(1, 6).map(p => p.groups.knock(code, p.name))); await until(() => a.g.members.length === MAX_GROUP, 'six in')
+  await ps[6].groups.knock(code, 'G'); await until(() => !!ps[6].g.door?.full, 'full'); expect(a.g.members.length).toBe(MAX_GROUP)
+  await until(() => ps[1].g?.state === 'open', 'B in'); await a.groups.remove(a.g.id, ps[1].g.me!.pk); expect(a.groups.codeOf(a.g)).toBeNull()
+  await ps[7].groups.knock(code, 'H'); await sleep(600); expect(a.g.members.length).toBe(5); expect(ps[7].g.state).toBe('joining')
+  await a.groups.closeDoor(a.g.id); expect((await door(a)).publicKey).not.toEqual(code.publicKey)
+}, 30_000)
+test('old requests let nobody back in after they left', async () => {
+  const cloud = new Cloud(), a = await new Phone('Ana', cloud).init(), b = await new Phone('Beto', cloud).init()
+  await a.groups.create('Asado', 'Ana', []); await b.groups.knock(await door(a), 'Beto'); await until(() => b.names() === 'Ana,Beto', 'in')
+  await b.groups.leave(b.g.id); await until(() => a.names() === 'Ana', 'gone'); a.off(); await a.on(); await sleep(500); expect(a.names()).toBe('Ana')
+})
+test('two members can write privately, without anything from the creator', async () => {
+  const cloud = new Cloud(), [a, b, c] = await Promise.all(['Ana', 'Beto', 'Caro'].map(x => new Phone(x, cloud).init()))
+  await a.groups.create('Asado', 'Ana', []); const code = await door(a); await Promise.all([b, c].map(p => p.groups.knock(code, p.name))); await until(() => [a, b, c].every(p => p.names() === 'Ana,Beto,Caro'), 'in')
+  const x = (await b.groups.writePrivately(b.g.id, c.g.me!.pk))!; b.openContact(await b.store.addContact(x)); await until(() => c.asked.includes(x.id), 'Caro gets it')
+  await b.links.get(x.id)!.send('solo para vos'); await until(async () => (await c.store.messages(x.id)).some(m => m.text === 'solo para vos'), 'private message')
+  expect(await a.texts()).toEqual([]); expect(await c.texts()).toEqual([]); expect(a.links.has(x.id)).toBe(false)
+})
+test('using a code twice, or when already inside, never seats anyone twice', async () => {
+  const cloud = new Cloud(), [a, b, c] = await party(['Ana', 'Beto', 'Caro'], cloud); await form([a, b]); const code = await door(a)
+  expect(await a.groups.knock(code, 'Ana')).toBe(a.g.id)
+  await b.groups.knock(code, 'Beto'); await until(() => b.groups.visible().length === 1 && b.g.state === 'open', 'the request is dropped'); await until(() => a.names() === 'Ana,Beto' && a.g.v > 3, 'one Beto only'); await until(() => b.names() === 'Ana,Beto', 'he agrees')
+  await c.groups.knock(code, 'Caro'); await until(() => c.names() === 'Ana,Beto,Caro', 'Caro in'); expect(await c.groups.knock(code, 'Caro')).toBe(a.g.id); await sleep(300); expect(a.names()).toBe('Ana,Beto,Caro')
+  a.off(); await a.on(); await sleep(500); expect(a.names()).toBe('Ana,Beto,Caro')
 })
