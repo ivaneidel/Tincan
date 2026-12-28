@@ -98,6 +98,7 @@ Messages are numbered and saved before sending. Whatever the route, the sender k
 | `ack` | Highest number received without gaps | live | yes |
 | `app` | Game state, repeated until confirmed | live | yes |
 | `ping` `pong` | Clock value | no | yes |
+| audio lane | Voice, encrypted by WebRTC | no | yes |
 | fast channel | Game data that may be lost | no | yes |
 
 ## Groups

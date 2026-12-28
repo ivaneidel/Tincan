@@ -22,6 +22,7 @@ export interface GroupEvents {
   changed(group: string): void
   lines(group: string): void
   app(group: string, member: string, channel: string, data: unknown): void
+  sound?(group: string, member: string, stream: MediaStream): void
 }
 
 const clean = (s: unknown) => String(s ?? '').trim().slice(0, MAX_NAME)
@@ -230,6 +231,7 @@ export class Groups {
       message: () => {},
       marks: () => { if (this.links.get(c.id)?.contact.retired) this.tidy(c.id); this.on.lines(group) },
       app: (channel, data) => { if (this.all.get(group)?.state === 'open') this.on.app(group, c.member!, channel, data) },
+      sound: stream => this.on.sound?.(group, c.member!, stream),
       control: x => this.inTurn(() => this.fromMember(c, x)),
     })
     this.links.set(c.id, { link, contact: c })

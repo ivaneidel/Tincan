@@ -71,6 +71,19 @@ try {
   const faceUp = await each(p => p.locator('.felt .naipe:not(.back)').count())
   check(faceUp.every(x => x === 0), 'the others are face down')
 
+  if (size > 2) {
+    const heard = p => p.$$eval('.signs [data-sign]', e => e.map(x => x.dataset.sign)), team = know[0].s.players.map((_, i) => i % 2), at = await each(p => p.evaluate(() => [...document.querySelectorAll('.seat')].findIndex(x => x.classList.contains('p0'))))
+    await a.click('.sign')
+    await a.waitForTimeout(700)
+    const seen = await each(heard), mine = at.map(i => team[i] === team[at[0]])
+    check(seen.every((x, i) => (x.length > 0) === mine[i]) && seen.every((x, i) => !mine[i] || x.join() === seen[0].join()), `signs reach only the partners (${seen[0].join(', ')})`)
+    const mate = ps[mine.findIndex((x, i) => x && i > 0)], rivalState = JSON.stringify(await d.truco(ps[mine.indexOf(false)]))
+    check(!/sign|brows|wink|blind/.test(rivalState), "nothing about them is on the rivals' phones")
+    await shot(a, `71-signs${size}`); await shot(mate, `72-signs${size}-mate`)
+    await a.waitForTimeout(3900)
+    check((await each(heard)).every(x => !x.length), 'and they fade by themselves')
+  } else check(await a.locator('.sign').isHidden(), 'no sign button with two players')
+
   // Someone calls; the answer buttons appear only for the other team.
   const turn = await each(p => p.locator('.mano .naipe:not(.still)').count()), mano = ps[turn.findIndex(Boolean)]
   await mano.click('[data-act=envido]')

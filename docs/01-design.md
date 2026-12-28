@@ -36,6 +36,13 @@ Up to 6 people. `src/net/groups.ts` holds the member list and makes an ordinary 
 
 Each person uses a separate key per group, so keys do not reveal that two groups share a member.
 
+## Push to talk
+
+- Live sound over the direct lines only, one copy to each person. Relays never carry voice, so whoever has no direct line does not hear it, and both sides are told.
+- A silent audio lane is agreed on when two phones connect, so pressing the button needs no negotiation. With an older version of the app the lane is refused and everything else still works.
+- It is heard only by people who have that conversation, or a game in it, open.
+- The microphone closes 20 seconds after the last use, and one press lasts a minute at most.
+
 ## Known limits
 
 - No forward secrecy for messages stored on relays: someone who later gets a phone's key and kept the ciphertext could read them.
@@ -67,6 +74,7 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 - **`sync.ts`** keeps a small state equal on both phones: it sends the complete state and repeats it until the other side reports the same digest. On relays it groups quick changes and sends less often.
 - **Truco rules:** Argentine, no flor, to 30. Players say their envido points themselves; the winner's cards are shown at the end of the hand, and a false claim pays the other team. An accepted falta envido in malas wins the game, otherwise it is worth what the leaders need. With 6, pica pica takes turns with normal hands from 5 points until a team reaches 25. Folding before any call gives 1 point. Up to two envidos and one real envido can be called in a row.
 - **Truco never hints:** buttons follow from what the rules allow at that moment, never from the cards, so an impossible claim can be made and is caught later.
+- **Truco signs:** the phone makes the traditional signs for the cards still in hand and sends them only to the partners' phones, over the private links. A wrinkled nose means 27 or more for envido, while it can still be called; closed eyes mean nothing worth a sign. There are none in pica pica, where everyone plays alone.
 - **End of a game:** only the winners can start another. If they have all left, anyone can.
 - **Playing alone** (`machine.ts`): the opponent sits at the table as an ordinary second player and gets only the messages another phone would, so it never sees your cards.
   - Generala: the exact best expected total for every set of open rows, about 160 points a game.

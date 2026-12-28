@@ -10,6 +10,8 @@ interface Handlers {
   closed(): void
   main(data: string): void
   fast(data: string): void
+  /** The other side's sound. It exists from the start and stays silent until they talk. */
+  sound(stream: MediaStream): void
 }
 
 /**
@@ -30,9 +32,10 @@ export class Conn {
   private outbox: RTCIceCandidateInit[] = []
   private outTimer?: ReturnType<typeof setTimeout>
   private announced = false
+  private audio: RTCRtpTransceiver | null = null
 
   constructor(readonly id: string, stun: string[], private h: Handlers) {
-    this.pc = new RTCPeerConnection({ iceServers: stun.length ? [{ urls: stun }] : [] })
+    this.pc = new RTCPeerConnection({ iceServers: stun.length ? [{ urls: stun }] : [], bundlePolicy: 'max-bundle' })
     // Fixed channel ids on both sides, so neither has to wait for the other to announce them.
     this.main = this.pc.createDataChannel('main', { negotiated: true, id: 0 })
     this.fast = this.pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 })
@@ -40,6 +43,7 @@ export class Conn {
     this.main.onmessage = e => { this.heard = Date.now(); h.main(String(e.data)) }
     this.fast.onmessage = e => { this.heard = Date.now(); h.fast(String(e.data)) }
     this.main.onclose = () => this.close()
+    this.pc.ontrack = e => h.sound(e.streams[0] ?? new MediaStream([e.track]))
     this.pc.onconnectionstatechange = () => { if (this.pc.connectionState === 'failed') this.close() }
     this.pc.onicecandidate = e => {
       if (!e.candidate?.candidate || !this.announced) return
@@ -65,7 +69,21 @@ export class Conn {
     return this.pc.localDescription!.sdp
   }
 
+  /** A silent audio lane is agreed on from the start, so that pressing "talk" needs no new negotiation. */
+  private lane(tr: RTCRtpTransceiver | undefined) {
+    if (!tr) return
+    this.audio = tr
+    try {
+      const opus = RTCRtpReceiver.getCapabilities('audio')?.codecs.filter(c => /opus/i.test(c.mimeType))
+      if (opus?.length) tr.setCodecPreferences(opus)
+    } catch { /* only makes the offer shorter */ }
+  }
+  /** False with an older version of the app at the other end. */
+  get canHear() { return this.isOpen && this.audio?.currentDirection === 'sendrecv' }
+  speak(track: MediaStreamTrack | null) { this.audio?.sender.replaceTrack(track).catch(() => {}) }
+
   async offer() {
+    this.lane(this.pc.addTransceiver('audio', { direction: 'sendrecv' }))
     await this.pc.setLocalDescription(await this.pc.createOffer())
     const sdp = await this.gathered()
     if (!this.dead) this.h.signal({ t: 'offer', sdp })
@@ -73,6 +91,9 @@ export class Conn {
 
   async answer(offer: string) {
     await this.describe({ type: 'offer', sdp: offer })
+    const tr = this.pc.getTransceivers().find(x => x.receiver.track.kind === 'audio')
+    if (tr) tr.direction = 'sendrecv'
+    this.lane(tr)
     await this.pc.setLocalDescription(await this.pc.createAnswer())
     const sdp = await this.gathered()
     if (!this.dead) this.h.signal({ t: 'answer', sdp })

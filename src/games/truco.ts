@@ -1,20 +1,22 @@
-import { Play } from 'lucide'
-import { h, icon } from '../ui/dom'
+import { Play, Smile } from 'lucide'
+import { h, icon, iconButton } from '../ui/dom'
 import { t, type Key } from '../ui/i18n'
 import { drawCard, matches } from './cards'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
+import { drawSigns } from './signs'
 import { nextGame, Synced } from './sync'
 import {
-  allowed, answering, CLAIMS, dealHands, dealKey, move, nextDealer, nextIsDuel, nextTruco, noTruco, redeal, secureRandom, speaker, teamOf, throwKings, trucoRules,
-  type Call, type Move, type Said, type Truco,
+  allowed, answering, CLAIMS, dealHands, dealKey, move, nextDealer, nextIsDuel, nextTruco, noTruco, redeal, secureRandom, SIGNS, signsFor, speaker, teamOf, throwKings, trucoRules,
+  type Call, type Move, type Said, type Sign, type Truco,
 } from './truco-core'
 
 /** Kept on this phone only: my cards for a deal and, if this phone dealt, everyone's. */
 interface Secret { key: string; cards: number[] | null; deck: number[][] | null }
 /** Travels apart from the shared state, straight between two phones. */
-type Private = { p: 'want'; key: string } | { p: 'cards'; key: string; cards: number[] }
+type Private = { p: 'want'; key: string } | { p: 'cards'; key: string; cards: number[] } | { p: 'signs'; key: string; signs: Sign[] }
 
 const KING_MS = 300
+const SIGN_MS = 4000
 const isHand = (c: unknown): c is number[] => Array.isArray(c) && c.length === 3 && new Set(c).size === 3 && c.every(x => Number.isInteger(x) && x >= 0 && x < 40)
 
 export function trucoScreen(o: Table): GameScreen {
@@ -49,13 +51,35 @@ export function trucoScreen(o: Table): GameScreen {
     } else if (m.p === 'cards' && m.key === dealKey(s) && from === s.players[s.by] && secret.key !== m.key && isHand(m.cards)) {
       secret = { key: m.key, cards: m.cards, deck: null }
       save(); render()
+    } else if (m.p === 'signs' && m.key === dealKey(s) && mates(s, seat()).includes(s.players.indexOf(from)) && Array.isArray(m.signs)) {
+      showSigns(s.players.indexOf(from), m.signs.filter(x => SIGNS.includes(x)).slice(0, 4))
     }
+  }
+
+  // ── Signs ────────────────────────────────────────────────
+  // Sent only to the partners' phones, one by one. The others never receive anything.
+  const signs = new Map<number, { list: Sign[]; until: number }>()
+  const mates = (s: Truco, me: number) => (me < 0 || !s.hand || s.kind === 'pica' ? [] : s.hand.seats.filter(i => i !== me && teamOf(i) === teamOf(me)))
+  const canSign = (s: Truco, me: number) => s.phase === 'play' && !!myCards() && !s.hand!.folded.includes(me) && mates(s, me).length > 0
+  function showSigns(at: number, list: Sign[]) {
+    signs.set(at, { list, until: now() + SIGN_MS })
+    render()
+  }
+  function sign() {
+    const s = sync.state, me = seat(), cards = myCards()
+    if (!cards || !canSign(s, me)) return
+    const h = s.hand!, open = h.envido.won < 0 && h.tricks.length === 1 && h.truco.level === 0
+    const list = signsFor(cards, cards.filter(c => !h.tricks.some(x => x.plays.some(p => p.card === c))), open)
+    for (const i of mates(s, me)) o.send(s.players[i], { p: 'signs', key: dealKey(s), signs: list } satisfies Private)
+    showSigns(me, list)
   }
 
   // ── Fixed parts ──────────────────────────────────────────
   const bar = gameBar(o, 'Truco'), end = endModal(o, () => startWith(sync.state.players))
   const tally = h('div', { className: 'tally' }), felt = h('div', { className: 'felt' }), say = h('p', { className: 'turn', role: 'status' })
   const middle = h('div', { className: 'middle' }), hand = h('div', { className: 'mano' }), calls = h('div', { className: 'calls' })
+  const signButton = iconButton(Smile, t('sign'), sign, 'sign')
+  signButton.hidden = true
   let lifted: number | null = null, kingsFrom = 0, kingsGame = 0
   const chosen = new Set<string>()
   let choosing = false
@@ -144,6 +168,8 @@ export function trucoScreen(o: Table): GameScreen {
     if (s.phase !== 'over') end.hide()
     if (canStart()) return lobby()
     if (s.g === 0) { say.textContent = fill(t('gameWaiting'), o.peer, 'Truco'); return }
+    for (const [i, x] of signs) if (x.until < n || s.phase !== 'play') signs.delete(i)
+    signButton.hidden = !canSign(s, seat())
     const me = seat(), view = Math.max(0, me), N = s.players.length, us = teamOf(view), hd = s.hand
     put(tally, [s.score, us], () => [us, 1 - us].map((team, i) => h('div', { className: i ? 'them' : 'us' }, h('span', {}, N === 2 ? name(team) : t(i ? 'them' : 'us')), matches(s.score[team]), h('b', {}, String(s.score[team])))))
 
@@ -152,14 +178,14 @@ export function trucoScreen(o: Table): GameScreen {
     const thrown = s.phase === 'kings' ? Math.min(s.kings.length, Math.floor((n - kingsFrom) / KING_MS)) : 0, kingsOver = thrown >= s.kings.length
     const playedBy = (i: number) => hd?.tricks.flatMap((x, k) => x.plays.filter(p => p.seat === i).map(p => ({ card: p.card, won: x.winner === i, k }))) ?? []
     const last = (i: number) => hd?.said.findLast(x => x.seat === i)
-    put(felt, [s.g, s.k, s.duel, s.phase, thrown, hd?.tricks, hd?.folded, hd?.said.length, hd?.turn, s.note, s.players.map((_, i) => here(i)), view], () => [...s.players.keys()].map(i => {
+    put(felt, [s.g, s.k, s.duel, s.phase, thrown, hd?.tricks, hd?.folded, hd?.said.length, hd?.turn, s.note, s.players.map((_, i) => here(i)), view, [...signs].map(([i, x]) => [i, x.list])], () => [...s.players.keys()].map(i => {
       const place = (i - view + N) % N, up = playedBy(i), inHand = hd && hd.seats.includes(i) && s.phase === 'play' ? 3 - up.length : 0
       const cards = s.phase === 'kings' ? s.kings.slice(0, thrown).filter(k => k.seat === i).slice(-3).map(k => drawCard(k.card)) : up.map(p => { const c = drawCard(p.card); c.classList.toggle('won', p.won); return c })
       const bubble = s.phase === 'kings' ? undefined : last(i), turn = s.phase === 'play' && hd?.turn === i && answering(hd) === null && speaker(hd) === null
       return h('div', { className: `seat p${place} of${N} ${teamOf(i) === us ? 'ours' : 'theirs'}${turn ? ' on' : ''}${here(i) ? '' : ' off'}${hd?.folded.includes(i) || (hd && !hd.seats.includes(i)) ? ' out' : ''}` },
         h('span', { className: 'chip' }, i === s.dealer && s.k > 0 && h('i', { className: 'dealer', title: t('deal') }), name(i)),
         h('div', { className: 'plays' }, ...(cards.length ? cards : i === me || !inHand ? [] : Array.from({ length: inHand }, () => drawCard(null)))),
-        bubble && h('span', { className: 'bubble' }, word(bubble)))
+        signs.has(i) ? drawSigns(signs.get(i)!.list) : bubble && h('span', { className: 'bubble' }, word(bubble)))
     }).concat(middle))
 
     const note = s.note
@@ -261,7 +287,7 @@ export function trucoScreen(o: Table): GameScreen {
   sync.tick(now())
   render()
   return {
-    el: [bar.el, tally, felt, say, hand, calls],
+    el: [bar.el, tally, felt, h('div', { className: 'below' }, signButton, say), hand, calls],
     receive: (from, d) => { const m = d as Private; if (m?.p) private_(from, m); else sync.receive(from, d, now()) },
     restart: () => startWith(sync.state.players),
     stop() { clearInterval(timer); end.hide(); sync.leave() },

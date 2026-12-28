@@ -14,6 +14,7 @@ import { Store, type Contact, type Group } from './net/store'
 import { h, icon, iconButton, line } from './ui/dom'
 import { applyPrefs, prefs, t, type Key, type Lang, type Theme } from './ui/i18n'
 import { readPhoto, startScanner } from './ui/scanner'
+import { Voice, VOICE } from './ui/voice'
 
 const root = document.getElementById('app')!
 const net = loadNetConfig()
@@ -27,8 +28,16 @@ let leave: () => void = () => {}
 
 function show(screen: string, ...children: Node[]) {
   leave(); leave = () => {}; update = () => {}
-  root.replaceChildren(h('main', { className: 'screen ' + screen }, ...children))
+  voice.enter(null)
+  root.replaceChildren(h('main', { className: 'screen ' + screen }, ...children), voice.pill)
 }
+const voice = new Voice({
+  people: room => {
+    const g = groups?.get(room), c = people.get(room)
+    if (g) return groups.others(g).map(m => ({ id: m.pk, name: memberName(g, m.pk), link: groups.linkTo(room, m.pk) }))
+    return c ? [{ id: c.id, name: nameOf(c), link: links.get(room) }] : []
+  },
+})
 const nameOf = (c: Contact) => c.name || t('friend')
 const offline: LinkState = { route: 'offline', trying: false, path: null, rtt: null }
 
@@ -39,7 +48,8 @@ function openLink(c: Contact) {
     state: s => { states.set(c.id, s); update('state', c.id) },
     message: () => update('messages', c.id),
     marks: () => update('messages', c.id),
-    app: (channel, data) => gameData(c.id, c.role === 0 ? '1' : '0', channel, data),
+    app: (channel, data) => (channel === VOICE ? voice.note(c.id, c.id, data) : gameData(c.id, c.role === 0 ? '1' : '0', channel, data)),
+    sound: stream => voice.heard(c.id, c.id, stream),
     control: x => groups.fromContact(c.id, x),
   })
   people.set(c.id, c)
@@ -51,7 +61,8 @@ function openGroups() {
   groups = new Groups(store, (c, on) => new Link(c, pool, store, net.stun, on), async (id, x) => links.get(id)?.sendControl(x), {
     changed: id => update('state', id),
     lines: id => update('messages', id),
-    app: (id, member, channel, data) => gameData(id, member, channel, data),
+    app: (id, member, channel, data) => (channel === VOICE ? voice.note(id, member, data) : gameData(id, member, channel, data)),
+    sound: (id, member, stream) => voice.heard(id, member, stream),
   })
 }
 
@@ -125,6 +136,8 @@ function tableFor(id: string, key: string): Table {
 function openGame(id: string, key: string) {
   const invite = inviteBar(id), view = GAMES[key].open(tableFor(id, key))
   show(key, view.el[0], invite.el, ...view.el.slice(1))
+  voice.enter(id)
+  view.el[0].append(voice.button('icon-btn'))
   game = { room: id, key, receive: view.receive }
   for (const [who, i] of invites.get(id) ?? []) if (i.key === key) invites.get(id)!.delete(who)
   invite.refresh()
@@ -335,6 +348,7 @@ async function chat(id: string) {
   const log = h('ol', { className: 'log', 'aria-live': 'polite' })
   const hint = h('p', { className: 'hint muted small' })
   const input = h('textarea', { rows: 1, maxLength: MAX_TEXT, placeholder: t('message'), 'aria-label': t('message'), enterKeyHint: 'send' })
+  const talk = h('span')
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 132) + 'px' }
   const submit = () => {
     const text = input.value.trim()
@@ -344,7 +358,7 @@ async function chat(id: string) {
   }
   input.addEventListener('input', grow)
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } })
-  const composer = h('form', { className: 'composer', onsubmit: (e: Event) => { e.preventDefault(); submit() } }, input,
+  const composer = h('form', { className: 'composer', onsubmit: (e: Event) => { e.preventDefault(); submit() } }, input, talk,
     h('button', { className: 'send', 'aria-label': t('send'), title: t('send'), onpointerdown: (e: Event) => e.preventDefault() }, icon(SendHorizontal)))
   const play = iconButton(Gamepad2, t('games'), () => pickGame(id))
 
@@ -353,6 +367,8 @@ async function chat(id: string) {
       h('button', { type: 'button', className: 'peer', onclick: () => (g ? groupDetails(id) : details(contact!)) },
         h('span', { className: 'who' }, title, status), wire), play),
     invited.el, log, hint, composer)
+  voice.enter(id)
+  talk.replaceWith(voice.button('send'))
 
   const drawState = () => {
     const s = stateOf(id), now = groups.get(id)
@@ -550,6 +566,8 @@ function watchDevice() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(false); update('messages') } })
   window.addEventListener('online', () => wake(true))
   ;(navigator as any).connection?.addEventListener?.('change', () => wake(true))
+  // iOS ignores the viewport's zoom limits, so its pinch gesture is refused here.
+  for (const e of ['gesturestart', 'gesturechange']) document.addEventListener(e, x => x.preventDefault(), { passive: false })
   window.addEventListener('pageshow', e => { if (e.persisted) wake(true) })
   window.addEventListener('pagehide', () => everyLink().forEach(l => l.bye()))
 }

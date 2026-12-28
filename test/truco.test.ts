@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { allowed, answering, bestClaim, cardOf, CLAIMS, dealHands, dealKey, envidoOf, move, nextDealer, noTruco, numberOf, redeal, speaker, strength, TARGET, teamOf, throwKings, trucoRules, type Move, type Truco } from '../src/games/truco-core'
+import { allowed, answering, bestClaim, cardOf, CLAIMS, dealHands, dealKey, envidoOf, move, nextDealer, noTruco, numberOf, redeal, signsFor, speaker, strength, TARGET, teamOf, throwKings, trucoRules, type Move, type Truco } from '../src/games/truco-core'
 import { Synced } from '../src/games/sync'
 
 const rng = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32 }
@@ -23,6 +23,12 @@ describe('cards', () => {
     expect(envidoOf([C(6, 'oro'), C(3, 'oro'), C(2, 'oro')])).toBe(29); expect(envidoOf([C(12, 'oro'), C(7, 'copa'), C(4, 'basto')])).toBe(7); expect(envidoOf([C(12, 'oro'), C(11, 'copa'), C(10, 'basto')])).toBe(0)
   })
   test('every hand has three cards and none is repeated', () => { for (let i = 0; i < 50; i++) expect(new Set(dealHands(6, rng(i)).flat()).size).toBe(18) })
+})
+test('signs: the traditional ones, for the cards still in hand', () => {
+  const all = [C(1, 'espada'), C(7, 'oro'), C(3, 'copa')]
+  expect(signsFor(all, all, true)).toEqual(['brows', 'left', 'bite']); expect(signsFor(all, [C(3, 'copa')], false)).toEqual(['bite'])
+  const nose = [C(7, 'espada'), C(6, 'espada'), C(1, 'basto')]; expect(signsFor(nose, nose, true)).toEqual(['wink', 'right', 'nose']); expect(signsFor(nose, nose, false)).toEqual(['wink', 'right'])
+  const two = [C(2, 'oro'), C(1, 'copa'), C(4, 'basto')]; expect(signsFor(two, two, true)).toEqual(['kiss', 'open']); const bad = [C(4, 'oro'), C(5, 'copa'), C(10, 'basto')]; expect(signsFor(bad, bad, true)).toEqual(['blind'])
 })
 describe('throwing kings', () => {
   test('the first half to get a king play together, and the first one deals', () => {

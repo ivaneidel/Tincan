@@ -23,6 +23,8 @@ export interface LinkEvents {
   app(channel: string, data: unknown, fast: boolean): void
   /** Group data, delivered like a message. Runs before it is confirmed and may run twice after a crash. */
   control?(x: unknown): Promise<void>
+  /** Sound from the peer, on a new direct line. */
+  sound?(stream: MediaStream): void
 }
 
 export const TIMING = {
@@ -73,6 +75,7 @@ export class Link {
   private peerSeen = 0
 
   private direct: Conn | null = null
+  private mic: MediaStreamTrack | null = null
   private attempt: Conn | null = null
   private lastOffer = 0
   private early = new Map<string, RTCIceCandidateInit[]>()
@@ -185,6 +188,10 @@ export class Link {
   sendFast(ch: string, d: unknown): boolean {
     return this.direct?.sendFast(JSON.stringify({ ch, d })) ?? false
   }
+
+  /** Live voice, on the direct line only. `null` stops it. Survives a reconnection in the middle of a sentence. */
+  speak(track: MediaStreamTrack | null) { this.mic = track; this.direct?.speak(track) }
+  get canHear() { return !!this.direct?.canHear }
 
   get confirmed() { return this.outAck }
   /** Everything up to here is confirmed, or at least kept by a relay. A direct line may be dead without knowing it. */
@@ -393,6 +400,7 @@ export class Link {
   private connect(id: string, n: number): Conn {
     const to = this.peerSid
     const conn: Conn = new Conn(id, this.stun, {
+      sound: stream => this.on.sound?.(stream),
       signal: s => void this.post({ ...s, to, id, ...(s.t === 'offer' ? { n } : {}) } as Wire),
       open: () => this.onDirect(conn),
       closed: () => this.onClosed(conn),
@@ -412,6 +420,7 @@ export class Link {
     this.path = null
     this.rtt = null
     conn.send(JSON.stringify(this.greeting()))
+    if (this.mic) conn.speak(this.mic)
     this.ping()
     void conn.path().then(p => { if (this.direct === conn) { this.path = p; this.refresh() } })
     this.refresh()

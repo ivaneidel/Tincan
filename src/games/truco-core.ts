@@ -33,6 +33,18 @@ export function shuffled(random: () => number): number[] {
 }
 export const dealHands = (seats: number, random: () => number) => { const d = shuffled(random); return Array.from({ length: seats }, (_, i) => d.slice(i * 3, i * 3 + 3)) }
 
+// ── Signs between partners ─────────────────────────────────
+export const SIGNS = ['brows', 'wink', 'right', 'left', 'bite', 'kiss', 'open', 'nose', 'blind'] as const
+export type Sign = (typeof SIGNS)[number]
+const GOOD_ENVIDO = 27
+/** The traditional ones for the cards still in hand. `envido`: whether it can still be called. */
+export function signsFor(hand: number[], left: number[], envido: boolean): Sign[] {
+  const of: Record<number, Sign> = { 14: 'brows', 13: 'wink', 12: 'right', 11: 'left', 10: 'bite', 9: 'kiss', 8: 'open' }
+  const signs = [...left].sort((a, b) => strength(b) - strength(a)).flatMap(c => of[strength(c)] ?? [])
+  if (envido && envidoOf(hand) >= GOOD_ENVIDO) signs.push('nose')
+  return signs.length ? signs : ['blind']
+}
+
 // ── State ──────────────────────────────────────────────────
 export type Call = 'envido' | 'real' | 'falta'
 export type Said = { seat: number; what: Call | 'truco' | 'retruco' | 'vale4' | 'quiero' | 'no' | 'buenas' | 'mazo' | 'points'; v?: number }
