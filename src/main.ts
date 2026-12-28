@@ -654,8 +654,8 @@ async function start() {
 async function claim(steal = false) {
   if (!navigator.locks) return start()
   let held = false
-  await navigator.locks.request('tincan', steal ? { steal } : { ifAvailable: true }, async lock => {
-    if (!lock) return
+  // A page that is just closing, as when reloading or following a link, holds the lock a moment longer.
+  await navigator.locks.request('tincan', steal ? { steal } : { signal: AbortSignal.timeout(1500) }, async () => {
     held = true
     await start()
     await new Promise(() => {})

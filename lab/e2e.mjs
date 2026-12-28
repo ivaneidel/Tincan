@@ -75,6 +75,10 @@ try {
   const second = await cb.newPage(); await second.goto(url); await second.waitForSelector('h2')
   check(await second.locator('h2').textContent() === 'Tincan está abierto en otra pestaña', 'a second tab does not take the line'); await second.close()
 
+  // A page that is closing keeps the lock a moment longer. Another page plays that part here.
+  await b.goto('about:blank'); const closing = await cb.newPage(); await closing.goto(url + 'manifest.webmanifest')
+  await closing.evaluate(() => new Promise(held => { void navigator.locks.request('tincan', () => { held(); return new Promise(ok => setTimeout(ok, 700)) }) }))
+  await b.goto(url); await b.waitForSelector('.contact, .center h2'); check(await b.locator('.contact').count() > 0, 'opening while the last page is still closing works'); await closing.close()
   await b.reload(); await b.click('.contact'); await b.waitForFunction(() => document.querySelectorAll('.msg').length === 6)
   await d.waitRoute(b, 'direct', 30000); await d.waitRoute(a, 'direct', 30000)
   await d.say(a, 'back?'); await d.waitHeard(b, 5); log('ok    history and direct line return after a reload')
