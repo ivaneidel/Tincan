@@ -68,6 +68,7 @@ Games live in `src/games` and get a small `Table` interface (`screen.ts`), never
 | Pong, two players | fast | The player the ball flies towards |
 | Truco, 2, 4 or 6 | reliable | Whoever the rules let act; the dealer's phone deals |
 | Generala | reliable | The player in turn; rules as in generala-v4 of html-games, but Double needs a Generala really scored |
+| Doodle, 2 to 6 | reliable | The drawer's phone, the only one that knows the word. See `04-doodle.md` |
 | Shapes | reliable | Each phone times its own player; the lowest time wins |
 
 - **Shapes and lag:** the first message to arrive would favour the better line. Instead each phone counts from the moment it showed the board, and both build the same board from a shared number.

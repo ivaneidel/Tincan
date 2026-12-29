@@ -159,6 +159,12 @@ function openSolo(key: string) {
   const kept = (who: string) => `tincan.game.${key}.solo${who}`
   const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) ?? 'null') } catch { return null } }
   const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* full or blocked */ } }
+  const own = GAMES[key].alone?.({ load: () => read(kept('')), save: s => write(kept(''), s), leave: () => void home() })
+  if (own) {
+    show(key, ...own.el)
+    leave = () => own.stop()
+    return
+  }
   let gone = false
   const mail = (deliver: (d: unknown) => void) => (d: unknown) => { const text = JSON.stringify(d); setTimeout(() => { if (!gone) deliver(JSON.parse(text)) }, 0) }
   const machine = GAMES[key].solo!({ send: mail(d => view.receive(MACHINE, d)), load: () => read(kept('.machine')), save: v => write(kept('.machine'), v) })
@@ -174,7 +180,7 @@ function openSolo(key: string) {
 }
 
 function pickSolo() {
-  const d = sheet(t('solo'), h('p', { className: 'muted' }, t('soloText')), h('div', { className: 'games' }, ...Object.entries(GAMES).filter(([, g]) => g.solo).map(([key, g]) => {
+  const d = sheet(t('solo'), h('p', { className: 'muted' }, t('soloText')), h('div', { className: 'games' }, ...Object.entries(GAMES).filter(([, g]) => g.solo || g.alone).map(([key, g]) => {
     const b = h('button', { type: 'button', onclick: () => { d.close(); openSolo(key) } }, icon(g.icon, 26), h('span', {}, h('strong', {}, t(g.title))))
     b.dataset.game = key
     return b

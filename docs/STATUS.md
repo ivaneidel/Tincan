@@ -9,6 +9,7 @@ Start with `01-design.md` and `02-protocol.md` (diagrams), then this.
 | Generala and Shapes, 2 to 6 players | Built, bots play whole games in Chrome and the lab |
 | Truco for 2, 4 or 6 | Built, bots play whole games in Chrome and over relays alone. Not yet played by people |
 | Truco and Generala against the machine | Built, tested offline in Chrome. In tests it beat a rule-of-thumb truco player in 9 of 10 matches |
+| Doodle for 2 to 6, and alone against the clock | Built, bots play whole games in Chrome with 2 and 4, and with 3 over relays alone. Not yet on real phones, where the keyboard over the drawing matters most |
 | Push to talk | Built, sound measured between Chromes with a fake microphone. Not yet tried on real phones |
 | Joining a group by QR or link, writing privately to a member | Built, tested in Chrome, also with the two never online together. Not yet on real phones |
 | Truco signs between partners | Built, tested in Chrome |
@@ -27,6 +28,7 @@ Start with `01-design.md` and `02-protocol.md` (diagrams), then this.
 | `npm run build && npm run groups` | Six phones in one group |
 | `npm run build && npm run truco` | Bots play Truco. `-- 4` or `-- 6` for more players |
 | `npm run build && npm run solo` | Truco against the machine with no network. `-- generala` for the other |
+| `npm run build && npm run doodle` | Bots draw and guess. `-- 4` for a group, `-- relay` with no direct line, `-- solo` alone |
 | `npm run build && npm run voice` | Push to talk between three phones. With the folder of an older build, checks both versions still talk to each other |
 | `npm run build && npm run invite` | New people join a group by camera and by link |
 | `docker build -t tincan-lab lab` | Once, before the lab |

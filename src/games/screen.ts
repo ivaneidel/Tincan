@@ -28,6 +28,9 @@ export interface Table {
   leave(): void
 }
 
+/** What a game played with nobody else gets. */
+export type Alone = Pick<Table, 'load' | 'save' | 'leave'>
+
 export interface GameScreen {
   el: HTMLElement[]
   receive(from: string, data: unknown): void
