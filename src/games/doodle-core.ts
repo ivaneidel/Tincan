@@ -2,10 +2,10 @@ import { readPlayers, type Rules } from './sync'
 import { KINDS, type Kind, type Word } from './words'
 
 /** One draws, the others guess. Nothing here ever holds the word before the turn is over. */
-export const SECS = [60, 90, 120], TURNS = [1, 2, 3, 4, 5]
-export interface Setup { turns: number; secs: number }
+export const SECS = [60, 90, 120], TURNS = [1, 2, 3, 4, 5], LEVELS = [0, 1, 2], MEDIUM = 1
+export interface Setup { turns: number; secs: number; /** Easy, medium or hard. Missing if it came through a phone with the first version. */ level?: number }
 /** With two there are fewer turns to wait for, so each one draws more. */
-export const defaults = (players: number): Setup => ({ turns: players > 2 ? 2 : 4, secs: 90 })
+export const defaults = (players: number): Setup => ({ turns: players > 2 ? 2 : 4, secs: 90, level: MEDIUM })
 const KEPT = 40, LONGEST = 40
 
 export interface Said { seat: number; id: number; text: string; near: boolean }
@@ -25,7 +25,7 @@ export interface Doodle extends Setup {
   last: { seat: number; by: number; word: Pick<Word, 'en' | 'es'> | null } | null
 }
 export const noDoodle: Doodle = { g: 0, n: 0, players: [], turns: 2, secs: 90, first: 0, turn: 0, phase: 'pick', kind: '', said: [], score: [], last: null }
-export const newDoodle = (g: number, players: string[], first: number, { turns, secs }: Setup): Doodle => ({ ...noDoodle, g, n: 1, players, first, turns, secs, score: players.map(() => 0) })
+export const newDoodle = (g: number, players: string[], first: number, { turns, secs, level = MEDIUM }: Setup): Doodle => ({ ...noDoodle, g, n: 1, players, first, turns, secs, level, score: players.map(() => 0) })
 
 export const total = (s: Doodle) => s.turns * s.players.length
 export const drawer = (s: Doodle) => (s.first + s.turn) % Math.max(1, s.players.length)
@@ -77,10 +77,15 @@ export function judge(text: string, word: Word): 'right' | 'near' | 'wrong' {
 const hash = (text: string) => { let a = 5381; for (let i = 0; i < text.length; i++) a = (Math.imul(a, 33) ^ text.charCodeAt(i)) >>> 0; return a.toString(36) }
 const int = (v: unknown, from: number, to: number): v is number => Number.isSafeInteger(v) && (v as number) >= from && (v as number) <= to
 const str = (v: unknown): v is string => typeof v === 'string' && v.length <= 60
+/** Without the level: it never changes during a game, and the first version would never agree on it. */
 const digest = (s: Doodle) => `${s.g}.${s.n}.${hash(JSON.stringify([s.players, s.turns, s.secs, s.first, s.turn, s.phase, s.kind, s.said.map(x => [x.seat, x.id, x.text, x.near]), s.score, s.last && [s.last.seat, s.last.by, s.last.word?.en, s.last.word?.es]]))}`
 
 export const doodleRules: Rules<Doodle> = {
-  merge: (a, b) => (a.g !== b.g ? (a.g > b.g ? a : b) : a.n !== b.n ? (a.n > b.n ? a : b) : digest(a) >= digest(b) ? a : b),
+  merge(a, b) {
+    if (a.g !== b.g) return a.g > b.g ? a : b
+    const [win, lose] = a.n !== b.n ? (a.n > b.n ? [a, b] : [b, a]) : digest(a) >= digest(b) ? [a, b] : [b, a]
+    return win.level === undefined && lose.level !== undefined ? { ...win, level: lose.level } : win
+  },
   digest,
   read(raw) {
     const s = raw as Doodle
@@ -92,6 +97,6 @@ export const doodleRules: Rules<Doodle> = {
       && (s.phase === 'over') === (s.turn === s.turns * players.length) && (s.kind === '' || KINDS.includes(s.kind)) && s.score.every(v => int(v, 0, 999))
       && Array.isArray(s.said) && s.said.length <= KEPT && s.said.every(x => int(x?.seat, 0, seats) && int(x.id, 0, 1e6) && str(x.text) && typeof x.near === 'boolean')
       && (l === null || (int(l?.seat, 0, seats) && int(l.by, -1, seats) && (l.word === null || (str(l.word?.en) && str(l.word.es)))))
-    return fine ? { g: s.g, n: s.n, players, turns: s.turns, secs: s.secs, first: s.first, turn: s.turn, phase: s.phase, kind: s.kind, said: s.said, score: s.score, last: s.last } : null
+    return fine ? { g: s.g, n: s.n, players, turns: s.turns, secs: s.secs, ...(LEVELS.includes(s.level!) ? { level: s.level } : {}), first: s.first, turn: s.turn, phase: s.phase, kind: s.kind, said: s.said, score: s.score, last: s.last } : null
   },
 }

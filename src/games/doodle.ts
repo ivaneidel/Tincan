@@ -1,10 +1,10 @@
 import { Play, SendHorizontal, SkipForward } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { prefs, t, type Key } from '../ui/i18n'
-import { defaults, doodleRules, drawer, finish, guess, newDoodle, noDoodle, pick, SECS, together, total, turnKey, TURNS, type Doodle, type Setup } from './doodle-core'
+import { defaults, doodleRules, drawer, finish, guess, LEVELS, MEDIUM, newDoodle, noDoodle, pick, SECS, together, total, turnKey, TURNS, type Doodle, type Setup } from './doodle-core'
 import { endingFor, endVote } from './ending'
 import { InkIn, InkOut, type InkMsg } from './ink'
-import { options, pad, Painter } from './pad'
+import { levelNames, options, pad, Painter } from './pad'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { nextGame, Synced } from './sync'
 import { choices, WORDS, type Word } from './words'
@@ -113,8 +113,8 @@ export function doodleScreen(o: Table): GameScreen {
   const vote = endVote(o, sync, bar.el)
   const say = h('p', { className: 'say', role: 'status' }), clock = h('b', { className: 'clock', hidden: true }), info = h('p', { className: 'muted small' })
   const chips = h('ul', { className: 'chips', hidden: true })
-  const turns = options('turns', t('dTurns'), TURNS, v => { setup = { ...setup, turns: v }; save() }), secs = options('secs', t('dSecs'), SECS, v => { setup = { ...setup, secs: v }; save() })
-  const lobby = h('div', { className: 'lobby' }, turns.el, secs.el, h('button', { type: 'button', className: 'btn primary start', onclick: start }, icon(Play, 18), t('start')))
+  const turns = options('turns', t('dTurns'), TURNS, v => { setup = { ...setup, turns: v }; save() }), secs = options('secs', t('dSecs'), SECS, v => { setup = { ...setup, secs: v }; save() }), level = options('level', t('dLevel'), LEVELS, v => { setup = { ...setup, level: v }; save() }, levelNames())
+  const lobby = h('div', { className: 'lobby' }, level.el, turns.el, secs.el, h('button', { type: 'button', className: 'btn primary start', onclick: start }, icon(Play, 18), t('start')))
   const stage = h('div', { className: 'sheet' }, painter.el), words = h('div', { className: 'words' })
   const skip = h('button', { type: 'button', className: 'btn', hidden: true, onclick: () => { if (canSkip()) act(finish(sync.state, -1, null)) } }, icon(SkipForward, 18), t('skipTurn'))
   const said = h('ul', { className: 'said' })
@@ -156,7 +156,7 @@ export function doodleScreen(o: Table): GameScreen {
     const parts = open || over ? [] : [count, together(s) ? t('dHits').replace('{n}', String(s.score[0])) : '', s.phase === 'draw' ? t(('k_' + s.kind) as Key) : before(s), seat() < 0 ? t('watching') : '']
     put(info, parts.filter(Boolean).join(' · '))
     lobby.hidden = !open; stage.hidden = open
-    if (open) { const w = wanted(); turns.show(w.turns); secs.show(w.secs); (lobby.lastElementChild as HTMLButtonElement).disabled = !here.length }
+    if (open) { const w = wanted(); turns.show(w.turns); secs.show(w.secs); level.show(w.level ?? MEDIUM); (lobby.lastElementChild as HTMLButtonElement).disabled = !here.length }
 
     chips.hidden = open || together(s)
     const key = JSON.stringify([s.players, s.score, here, drawer(s), s.phase])
@@ -193,7 +193,7 @@ export function doodleScreen(o: Table): GameScreen {
     if (live(s) && mine()) {
       if (secret.key !== key) {
         if (s.phase === 'draw') return act(finish(s, -1, null)) // This phone forgot its word, so nobody can judge.
-        secret = { key, options: choices(used).map(w => w.en), word: '', ends: 0, ink: [] }
+        secret = { key, options: choices(s.level ?? MEDIUM, used).map(w => w.en), word: '', ends: 0, ink: [] }
         save()
       }
       if (s.phase === 'draw') {

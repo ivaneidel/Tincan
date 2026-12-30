@@ -101,7 +101,8 @@ export function pad(painter: Painter, log: () => number[] | null, changed: (stro
   }
 }
 
-export function options(name: string, legend: string, values: number[], onpick: (v: number) => void) {
+export function options(name: string, legend: string, values: number[], onpick: (v: number) => void, words = values.map(String)) {
   const inputs = values.map(v => h('input', { type: 'radio', name, value: String(v), onchange: () => onpick(v) }))
-  return { el: h('fieldset', { className: 'pick' }, h('legend', {}, legend), ...values.map((v, i) => h('label', {}, inputs[i], h('span', {}, String(v))))), show(v: number) { inputs.forEach((x, i) => { x.checked = values[i] === v }) } }
+  return { el: h('fieldset', { className: 'pick' }, h('legend', {}, legend), ...values.map((v, i) => h('label', {}, inputs[i], h('span', {}, words[i])))), show(v: number) { inputs.forEach((x, i) => { x.checked = values[i] === v }) } }
 }
+export const levelNames = () => [t('dEasy'), t('dMedium'), t('dHard')]

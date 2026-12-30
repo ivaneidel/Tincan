@@ -2,6 +2,7 @@
 //   node lab/doodle.mjs [2|4|relay|solo]     relay: three phones without any direct line
 import fs from 'node:fs'
 import { chromium } from 'playwright-core'
+import { WORDS } from '../src/games/words.ts'
 import * as d from './drive.mjs'
 import { startRelay, startStun, startWeb } from './infra.mjs'
 
@@ -32,7 +33,7 @@ async function solo() {
   const p = ps[0]
   await p.evaluate(() => navigator.serviceWorker.ready); await p.context().setOffline(true); await p.reload()
   await p.click('.bar .solo'); await shot(p, '80-solo-menu'); await p.click('[data-game=doodle]'); await shot(p, '81-doodle-solo-start')
-  await p.click('.pick label:first-of-type'); await p.click('.start')
+  check(await p.$eval('input[name=level]:checked', e => e.value) === '1', 'medium by default'); await p.click('input[name=count][value="3"]'); await p.click('.start')
   for (let i = 0; i < 3; i++) {
     check(!/Draw:|Dibujá:/.test(await p.textContent('.say')), 'the word is hidden until asked for')
     await p.click('.reveal'); check(await p.locator('.done').isDisabled(), 'an empty sheet cannot be done')
@@ -52,8 +53,8 @@ async function match() {
   await d.openGame(a, 'doodle')
   await Promise.all(ps.slice(1).map(async p => { await p.waitForSelector('.invite:not([hidden])', { timeout: 30000 }); await p.click('.invite') }))
   if (size > 2) await a.waitForFunction(n => (document.querySelector('.say').textContent.match(/,/g) ?? []).length === n - 2, size, { timeout: 30000 }); else await a.waitForSelector('.start:not(:disabled)')
-  check(await a.$eval('input[name=turns]:checked', e => e.value) === (size > 2 ? '2' : '4') && await a.$eval('input[name=secs]:checked', e => e.value) === '90', 'sensible settings are chosen already')
-  await a.click('input[name=turns][value="1"]'); await a.click('input[name=secs][value="60"]'); await shot(a, `84-doodle-${mode}-lobby`); await a.click('.start')
+  check(await a.$eval('input[name=turns]:checked', e => e.value) === (size > 2 ? '2' : '4') && await a.$eval('input[name=secs]:checked', e => e.value) === '90' && await a.$eval('input[name=level]:checked', e => e.value) === '1', 'sensible settings are chosen already')
+  const level = size === 2 ? 1 : relayed ? 0 : 2; await a.click(`input[name=level][value="${level}"]`); await a.click('input[name=turns][value="1"]'); await a.click('input[name=secs][value="60"]'); await shot(a, `84-doodle-${mode}-lobby`); await a.click('.start')
 
   const words = []
   for (let turn = 0; turn < size; turn++) {
@@ -61,6 +62,7 @@ async function match() {
     await until(async () => (await each(p => p.locator('.words .btn').count())).some(Boolean), 'words to pick')
     const offers = await each(p => p.locator('.words .btn').count()), who = offers.indexOf(3), artist = ps[who], rest = ps.filter(p => p !== artist)
     check(offers.filter(Boolean).length === 1, `turn ${turn + 1}: only ${NAMES[who]} picks`)
+    check((await kept(artist)).secret.options.every(w => WORDS.find(x => x.en === w).level === level), 'words of the chosen difficulty')
     if (turn === 1) await shot(artist, `85-doodle-${mode}-pick`)
     await artist.locator('.words .btn').nth(turn % 3).click(); await artist.waitForSelector('.tools:visible')
     const { word } = (await kept(artist)).secret; words.push(word)

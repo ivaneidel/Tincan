@@ -8,14 +8,15 @@ const rng = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return 
 const word = (en: string) => WORDS.find(w => w.en === en)!
 
 describe('Doodle words', () => {
-  test('about 300, complete and each only once', () => {
-    expect(WORDS.length).toBeGreaterThan(280)
+  test('500, complete and each only once', () => {
+    expect(WORDS.length).toBe(500); for (const l of [0, 1, 2]) expect(WORDS.filter(w => w.level === l).length).toBeGreaterThan(160)
     for (const lang of ['en', 'es'] as const) expect(WORDS.map(w => w[lang]).filter((w, i, all) => all.indexOf(w) !== i)).toEqual([])
     for (const w of WORDS) { expect(w.all.every(Boolean)).toBe(true); expect(judge(w.en, w)).toBe('right'); expect(judge(w.es, w)).toBe('right') }
   })
-  test('three to pick from, one of each level, not played lately', () => {
-    const random = rng(3), used: string[] = []
-    for (let i = 0; i < 60; i++) { const c = choices(used, random); expect(c.map(w => w.level)).toEqual([0, 1, 2]); expect(used).not.toContain(c[0].en); used.push(c[0].en) }
+  test('three different ones of the chosen level, not played lately, and never short of them', () => {
+    const random = rng(3), used: string[] = [], hard = WORDS.filter(w => w.level === 2).map(w => w.en)
+    for (let i = 0; i < 150; i++) { const c = choices(2, used, random); expect(c.map(w => w.level)).toEqual([2, 2, 2]); expect(new Set(c).size).toBe(3); expect(used).not.toContain(c[0].en); used.push(c[0].en) }
+    expect(choices(2, hard, random).map(w => w.en)).toEqual(hard.slice(0, 3))
   })
   test('case, accents, articles, plurals and either language are forgiven', () => {
     expect(['Bus', 'el colectivo', 'AUTOBUS', 'bondis', ' the bus! '].map(x => judge(x, word('bus')))).toEqual(Array(5).fill('right'))
@@ -42,6 +43,12 @@ describe('Doodle rules', () => {
     while (s.phase !== 'over') { drew[drawer(s)]++; s = finish(pick(s, 'food'), -1, null) }
     expect(drew).toEqual([2, 2, 2, 2]); expect(s.turn).toBe(total(s)); expect(doodleRules.read(JSON.parse(JSON.stringify(s)))).toEqual(s)
     expect([defaults(2).turns, defaults(5).turns]).toEqual([4, 2])
+  })
+  test('the first version, which has no levels, agrees and does not make the others forget it', () => {
+    const s = newDoodle(5, ['0', '1', '2'], 0, { turns: 2, secs: 90, level: 2 }), { level, ...old } = finish(s, -1, null)
+    expect(level).toBe(2); expect(doodleRules.digest(old)).toBe(doodleRules.digest(finish(s, -1, null)))
+    expect([doodleRules.merge(s, doodleRules.read(old)!), doodleRules.merge(doodleRules.read(old)!, s)]).toEqual([finish(s, -1, null), finish(s, -1, null)])
+    expect(newDoodle(5, ['0', '1'], 0, { turns: 2, secs: 90 }).level).toBe(1)
   })
   test('rubbish is refused', () => {
     const s = pick(at(3), 'food')
