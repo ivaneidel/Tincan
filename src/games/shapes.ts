@@ -1,8 +1,9 @@
 import { Play } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { t } from '../ui/i18n'
+import { endingFor, endVote } from './ending'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
-import { board, CELLS, newShapes, noShapes, scoreOf, settled, SHAPES, ShapesPlayer, shapesRules, winnerOf, type Shapes } from './shapes-core'
+import { board, CELLS, newShapes, noShapes, scoreOf, settled, shapesOver, SHAPES, ShapesPlayer, shapesRules, winnerOf, type Shapes } from './shapes-core'
 import { nextGame, Synced } from './sync'
 
 const draw = (shape: number) => `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${SHAPES[shape]}"/></svg>`
@@ -11,11 +12,12 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(2)} s`
 export function shapesScreen(o: Table): GameScreen {
   const player = new ShapesPlayer(o.me)
   const sync = new Synced<Shapes>(shapesRules.read(o.load()) ?? noShapes, shapesRules,
-    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { o.save(sync.state); render() })
+    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { o.save(sync.state); render() },
+    endingFor(o, noShapes, s => ({ g: s.g, players: s.players, over: s.g > 0 && shapesOver(s) })))
   const now = () => performance.now()
   const seat = () => sync.state.players.indexOf(o.me)
   const name = (id: string) => (id === o.me ? t('you') : o.nameOf(id))
-  const start = () => sync.set(newShapes(nextGame(sync.state.g), o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1']), now())
+  const start = () => sync.set(newShapes(nextGame(sync.last), o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1']), now())
   const canStart = () => {
     const s = sync.state, here = sync.here(now())
     if (player.phase === 'over') return false
@@ -24,6 +26,7 @@ export function shapesScreen(o: Table): GameScreen {
 
   const score = h('p', { className: 'score', 'aria-live': 'polite' })
   const bar = gameBar(o, t('shapes'), o.group ? undefined : score)
+  const vote = endVote(o, sync, bar.el)
   const target = h('div', { className: 'target', role: 'img' }), say = h('p', { className: 'note', role: 'status' }), times = h('p', { className: 'muted times' })
   const again = h('button', { type: 'button', className: 'btn primary', hidden: true, onclick: start }, icon(Play, 18), t('start'))
   const end = endModal(o, start)
@@ -130,6 +133,6 @@ export function shapesScreen(o: Table): GameScreen {
   return {
     el: [bar.el, h('div', { className: 'ask' }, target, h('div', {}, say, times), board6, again), h('div', { className: 'cells' }, ...cells), h('p', { className: 'muted small foot' }, t('shapesFair'))],
     receive: (from, d) => sync.receive(from, d, now()),
-    stop() { cancelAnimationFrame(frame); end.hide(); sync.leave() },
+    stop() { cancelAnimationFrame(frame); vote.stop(); end.hide(); sync.leave() },
   }
 }

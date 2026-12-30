@@ -109,7 +109,8 @@ function invitation(id: string) {
   return i && fill(t('gameInvite'), g ? i.who.map(pk => memberName(g, pk)).join(', ') : titleOf(id), t(GAMES[i.key].title))
 }
 const saveKey = (key: string, id: string) => `tincan.game.${key}.${id}`
-const forgetGames = (id: string) => { for (const key in GAMES) localStorage.removeItem(saveKey(key, id)) }
+const endedKey = (key: string, id: string) => `tincan.ended.${key}.${id}`
+const forgetGames = (id: string) => { for (const key in GAMES) for (const k of [saveKey, endedKey]) localStorage.removeItem(k(key, id)) }
 
 function gameData(id: string, from: string, key: string, data: unknown) {
   if (!GAMES[key]) return
@@ -131,6 +132,10 @@ function tableFor(id: string, key: string): Table {
     peer: titleOf(id), state: () => stateOf(id), leave: () => void chat(id),
     load: () => { try { return JSON.parse(localStorage.getItem(saveKey(key, id)) ?? 'null') } catch { return null } },
     save: (s: unknown) => { try { localStorage.setItem(saveKey(key, id), JSON.stringify(s)) } catch { /* full or blocked */ } },
+    ended: {
+      load: () => { try { return Number(localStorage.getItem(endedKey(key, id))) } catch { return 0 } },
+      save: (closed: number) => { try { localStorage.setItem(endedKey(key, id), String(closed)) } catch { /* full or blocked */ } },
+    },
   }
   if (!g) {
     const them = c!.role === 0 ? '1' : '0'
@@ -172,7 +177,7 @@ function openSolo(key: string) {
   const view = GAMES[key].open({
     peer: t('machine'), group: false, solo: true, role: 0, me: HUMAN, others: () => [MACHINE], nameOf: () => t('machine'), relayed: () => false,
     state: () => ({ ...offline, route: 'direct' }), sendFast: () => false, send: (_to, d) => { toMachine(d); return true },
-    load: () => read(kept('')), save: s => write(kept(''), s), leave: () => void home(),
+    load: () => read(kept('')), save: s => write(kept(''), s), ended: { load: () => 0, save() {} }, leave: () => void home(),
   })
   view.el[0].append(iconButton(RotateCcw, t('newGame'), () => ask(t('newGame'), t('newGameAsk'), t('newGameYes'), () => { if (!gone) view.restart?.() }), 'restart'))
   show(key, ...view.el)

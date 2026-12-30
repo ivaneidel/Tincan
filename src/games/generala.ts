@@ -2,6 +2,7 @@ import { Dices, Play, SkipForward } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { t, type Key } from '../ui/i18n'
 import { die } from './dice'
+import { endingFor, endVote } from './ending'
 import { CATS, choose, generalaRules, hold, isOver, newGame, nothing, option, roll, skip, total, type Generala } from './generala-core'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { nextGame, Synced } from './sync'
@@ -10,13 +11,15 @@ export function generalaScreen(o: Table): GameScreen {
   const now = () => performance.now()
   let drawn = nothing
   const sync = new Synced<Generala>(generalaRules.read(o.load()) ?? nothing, generalaRules,
-    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { o.save(sync.state); render() })
+    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { o.save(sync.state); render() },
+    endingFor(o, nothing, s => ({ g: s.g, players: s.players, over: isOver(s) })))
   const act = (next: Generala) => { if (next !== sync.state) sync.set(next, now()) }
   const seat = () => sync.state.players.indexOf(o.me)
   const mine = () => sync.state.g > 0 && sync.state.turn === seat() && !isOver(sync.state)
   const name = (id: string) => (id === o.me ? t('you') : o.nameOf(id))
 
   const bar = gameBar(o, 'Generala')
+  const vote = endVote(o, sync, bar.el)
   const say = h('p', { className: 'turn', role: 'status' })
   const card = h('div', { className: 'card' })
   /** Seats in the order shown: mine first. Rebuilt when the players change. */
@@ -53,7 +56,7 @@ export function generalaScreen(o: Table): GameScreen {
     const s = sync.state, players = o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1']
     // Whoever started last time does not start again.
     const last = s.players[s.first], first = last ? (players.indexOf(last) + 1) % players.length : Math.floor(Math.random() * players.length)
-    act(newGame(nextGame(s.g), players, first))
+    act(newGame(nextGame(sync.last), players, first))
   }
   const canStart = () => {
     const s = sync.state, here = sync.here(now())
@@ -133,6 +136,6 @@ export function generalaScreen(o: Table): GameScreen {
     el: [bar.el, say, card, h('div', { className: 'tray' }, h('div', { className: 'dice' }, ...dice.map(d => d.el)), hint, go)],
     receive: (from, d) => sync.receive(from, d, now()),
     restart: start,
-    stop() { clearInterval(timer); end.hide(); sync.leave() },
+    stop() { clearInterval(timer); vote.stop(); end.hide(); sync.leave() },
   }
 }

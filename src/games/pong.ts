@@ -1,11 +1,20 @@
 import { randomId, type Role } from '../net/crypto'
 import { h } from '../ui/dom'
 import { t } from '../ui/i18n'
+import { endingFor, endVote } from './ending'
 import { ballAt, clampPaddle, H, PADDLE, planeOf, PongCore, RADIUS, W } from './pong-core'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
+import { nextGame, Synced, type Rules } from './sync'
 
 const SEND_EVERY = 15
 const GRAPH = 5000
+/** The ball needs no shared state, but agreeing to end the match does: it must not get lost. */
+interface Match { g: number }
+const matchRules: Rules<Match> = {
+  merge: (a, b) => (b.g > a.g ? b : a),
+  digest: s => String(s.g),
+  read: raw => { const g = (raw as Match)?.g; return Number.isSafeInteger(g) && g >= 0 ? { g } : null },
+}
 
 export function pongScreen(o: Table): GameScreen {
   const core = new PongCore(o.role, randomId(4))
@@ -18,6 +27,9 @@ export function pongScreen(o: Table): GameScreen {
   const graph = h('canvas', { className: 'graph', 'aria-hidden': 'true' })
   const score = h('p', { className: 'score', 'aria-live': 'polite' })
   const bar = gameBar(o, 'Pong', score)
+  const match = new Synced<Match>({ g: 0 }, matchRules, { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => {},
+    endingFor(o, { g: 0 }, s => ({ g: s.g, players: ['0', '1'], over: !!core.flight?.over })))
+  const vote = endVote(o, match, bar.el)
   const num = (label: string) => { const b = h('b', {}, '–'); return [h('div', {}, h('span', {}, label), b), b] as const }
   const [rttBox, rtt] = num(t('delay')), [jitBox, jit] = num(t('jitter')), [lossBox, loss] = num(t('loss'))
   const note = h('p', { className: 'note', role: 'status' })
@@ -149,17 +161,28 @@ export function pongScreen(o: Table): GameScreen {
     if (now - lastSent >= SEND_EVERY - 2) { lastSent = now; o.sendFast(core.packet(now)) }
     colors(now)
     draw(now, dt)
-    if (now - lastNums > 200) { lastNums = now; words(now); drawGraph(now) }
+    if (now - lastNums > 200) {
+      lastNums = now
+      if (o.state().route === 'direct') {
+        match.tick(now)
+        if (o.role === 0 && match.state.g === 0 && match.here(now).length) match.set({ g: nextGame(match.last) }, now)
+      }
+      words(now); drawGraph(now)
+    }
     frame = requestAnimationFrame(loop)
   }
   frame = requestAnimationFrame(loop)
 
   return {
     el,
-    receive: (_from: string, packet: unknown) => core.receive(packet, performance.now()),
+    receive(from: string, d: unknown) {
+      if (typeof (d as { h?: unknown })?.h === 'string') match.receive(from, d, performance.now()); else core.receive(d, performance.now())
+    },
     stop() {
       cancelAnimationFrame(frame)
+      vote.stop()
       end.hide()
+      match.leave()
       window.removeEventListener('keydown', key)
       window.removeEventListener('keyup', key)
     },

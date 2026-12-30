@@ -15,6 +15,7 @@
     "truco": "node lab/truco.mjs",
     "solo": "node lab/solo.mjs",
     "doodle": "node lab/doodle.mjs",
+    "end": "node lab/end.mjs",
     "voice": "node lab/voice.mjs",
     "invite": "node lab/invite.mjs",
     "lab": "node lab/run.mjs"

@@ -2,6 +2,7 @@ import { Play, Smile } from 'lucide'
 import { h, icon, iconButton } from '../ui/dom'
 import { t, type Key } from '../ui/i18n'
 import { drawCard, matches } from './cards'
+import { endingFor, endVote } from './ending'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
 import { drawSigns } from './signs'
 import { nextGame, Synced } from './sync'
@@ -25,7 +26,8 @@ export function trucoScreen(o: Table): GameScreen {
   let secret: Secret = stored?.secret && typeof stored.secret.key === 'string' ? stored.secret : { key: '', cards: null, deck: null }
   const save = () => o.save({ s: sync.state, secret })
   const sync = new Synced<Truco>(trucoRules.read(stored?.s) ?? noTruco, trucoRules,
-    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { save(); render() })
+    { others: o.others, relayed: o.relayed, send: (to, m) => void o.send(to, m) }, () => { save(); render() },
+    endingFor(o, noTruco, s => ({ g: s.g, players: s.players, over: s.phase === 'over' })))
   const set = (s: Truco) => { if (s !== sync.state) { lifted = null; sync.set(s, now()) } }
   const act = (m: Move) => set(move(sync.state, seat(), m))
   const seat = () => sync.state.players.indexOf(o.me)
@@ -75,7 +77,7 @@ export function trucoScreen(o: Table): GameScreen {
   }
 
   // ── Fixed parts ──────────────────────────────────────────
-  const bar = gameBar(o, 'Truco'), end = endModal(o, () => startWith(sync.state.players))
+  const bar = gameBar(o, 'Truco'), end = endModal(o, () => startWith(sync.state.players)), vote = endVote(o, sync, bar.el)
   const tally = h('div', { className: 'tally' }), felt = h('div', { className: 'felt' }), say = h('p', { className: 'turn', role: 'status' })
   const middle = h('div', { className: 'middle' }), hand = h('div', { className: 'mano' }), calls = h('div', { className: 'calls' })
   const signButton = iconButton(Smile, t('sign'), sign, 'sign')
@@ -137,7 +139,7 @@ export function trucoScreen(o: Table): GameScreen {
     if (![2, 4, 6].includes(present.length)) { choosing = o.group; return render() }
     // Draw order at random too, or the same person would always get the first card.
     const order = present.map(p => ({ p, r: secureRandom() })).sort((a, b) => a.r - b.r).map(x => x.p)
-    set(throwKings(nextGame(sync.state.g), order, secureRandom))
+    set(throwKings(nextGame(sync.last), order, secureRandom))
   }
   const canStart = () => {
     const s = sync.state, around = sync.here(now())
@@ -290,6 +292,6 @@ export function trucoScreen(o: Table): GameScreen {
     el: [bar.el, tally, felt, h('div', { className: 'below' }, signButton, say), hand, calls],
     receive: (from, d) => { const m = d as Private; if (m?.p) private_(from, m); else sync.receive(from, d, now()) },
     restart: () => startWith(sync.state.players),
-    stop() { clearInterval(timer); end.hide(); sync.leave() },
+    stop() { clearInterval(timer); vote.stop(); end.hide(); sync.leave() },
   }
 }

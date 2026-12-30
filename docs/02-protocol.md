@@ -155,6 +155,33 @@ sequenceDiagram
 - Invitations, lists and goodbyes are numbered and confirmed like messages, so they also reach people who were away.
 - Everyone needs to trust the creator to hand over the right keys. Comparing the safety code of a pair proves it.
 
+## Ending a match early
+
+Leaving a game only leaves the table: the match stays saved. To close it for good, everyone playing has to agree.
+
+```mermaid
+sequenceDiagram
+    participant A as Ana
+    participant T as Shared state, on every phone
+    participant B as Beto
+    A->>T: Question 1 about match 9, agreed by Ana
+    T->>B: "Ana wants to end the match", over the title bar
+    alt Beto agrees
+        B->>T: Matches up to 9 are closed
+        T->>A: The same
+        Note over A,B: Both phones forget the match and go back to the chat
+    else Beto refuses
+        B->>T: Question 1 refused by Beto
+        Note over A,B: The match goes on. Asking again is question 2
+    end
+```
+
+- **Repeated like any state**, until every phone reports the same. The last one to agree keeps the screen for up to 6 s, so the others hear it.
+- **Whoever is not there** does not count, but at least two must agree. Leaving withdraws one's own question.
+- **Two asking at once** have both agreed.
+- **An old copy never comes back:** each phone keeps the number of the last closed match and ignores anything up to it.
+- **Older versions** do not know the question, so their players cannot answer it.
+
 ## Truco
 
 What everyone may know is one shared state, sent complete each time like in Generala. Hands never enter it.

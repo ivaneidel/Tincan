@@ -25,6 +25,8 @@ export interface Table {
   send(to: string, data: unknown): boolean
   load(): unknown
   save(state: unknown): void
+  /** Number of the last match that everyone agreed to end early. */
+  ended: { load(): unknown; save(closed: number): void }
   leave(): void
 }
 

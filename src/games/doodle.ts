@@ -2,6 +2,7 @@ import { Play, SendHorizontal, SkipForward } from 'lucide'
 import { h, icon } from '../ui/dom'
 import { prefs, t, type Key } from '../ui/i18n'
 import { defaults, doodleRules, drawer, finish, guess, newDoodle, noDoodle, pick, SECS, together, total, turnKey, TURNS, type Doodle, type Setup } from './doodle-core'
+import { endingFor, endVote } from './ending'
 import { InkIn, InkOut, type InkMsg } from './ink'
 import { options, pad, Painter } from './pad'
 import { endModal, fill, gameBar, type GameScreen, type Table } from './screen'
@@ -29,7 +30,7 @@ export function doodleScreen(o: Table): GameScreen {
     const w = sync.state.last?.word?.en
     if (w && used[used.length - 1] !== w) used = [...used.filter(x => x !== w), w].slice(-REMEMBER)
     save(); render()
-  })
+  }, endingFor(o, noDoodle, s => ({ g: s.g, players: s.players, over: s.phase === 'over' })))
   const act = (next: Doodle) => { if (next !== sync.state) sync.set(next, now()) }
 
   // ── Who may do what ───────────────────────────────────────
@@ -55,7 +56,7 @@ export function doodleScreen(o: Table): GameScreen {
     if (!canStart()) return
     const s = sync.state, players = o.group ? [o.me, ...sync.here(now())].sort() : ['0', '1'], last = s.players[s.first]
     // Whoever started last time does not start again.
-    act(newDoodle(nextGame(s.g), players, last ? (players.indexOf(last) + 1) % players.length : Math.floor(Math.random() * players.length), wanted()))
+    act(newDoodle(nextGame(sync.last), players, last ? (players.indexOf(last) + 1) % players.length : Math.floor(Math.random() * players.length), wanted()))
   }
 
   // ── The drawing ───────────────────────────────────────────
@@ -109,6 +110,7 @@ export function doodleScreen(o: Table): GameScreen {
 
   // ── Elements ──────────────────────────────────────────────
   const bar = gameBar(o, t('doodle'))
+  const vote = endVote(o, sync, bar.el)
   const say = h('p', { className: 'say', role: 'status' }), clock = h('b', { className: 'clock', hidden: true }), info = h('p', { className: 'muted small' })
   const chips = h('ul', { className: 'chips', hidden: true })
   const turns = options('turns', t('dTurns'), TURNS, v => { setup = { ...setup, turns: v }; save() }), secs = options('secs', t('dSecs'), SECS, v => { setup = { ...setup, secs: v }; save() })
@@ -238,6 +240,6 @@ export function doodleScreen(o: Table): GameScreen {
   return {
     el: [bar.el, chips, head, lobby, stage, body],
     receive: (from, d) => { const m = d as Private; if (m?.p) private_(from, m); else sync.receive(from, d, now()) },
-    stop() { cancelAnimationFrame(frame); size.disconnect(); if (unsaved) save(); end.hide(); sync.leave() },
+    stop() { cancelAnimationFrame(frame); size.disconnect(); if (unsaved) save(); vote.stop(); end.hide(); sync.leave() },
   }
 }

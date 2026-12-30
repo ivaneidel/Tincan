@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { CATS, choose, emptyCard, generalaRules, hold, skip, isOver, newGame, nothing, option, points, roll, total, type Card, type Generala } from '../src/games/generala-core'
 import { board, CELLS, newShapes, noShapes, scoreOf, SHAPES, shapesOver, ShapesPlayer, shapesRules, WIN, winnerOf, type Shapes } from '../src/games/shapes-core'
-import { Synced, type Rules } from '../src/games/sync'
+import { Synced, type Ending, type Rules } from '../src/games/sync'
 
 const rng = (s: number) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32 }
 const blank = emptyCard()
@@ -10,13 +10,13 @@ const NAMES = ['0', '1', '2', '3', '4', '5']
 /** Synced states on N phones over lines with delay, loss and repeats, in virtual time. */
 class Room<T> {
   now = 0; wire: { at: number; from: string; to: number; m: string }[] = []; ends: Synced<T>[]; posts = 0; away = new Set<number>()
-  constructor(size: number, start: T, rules: Rules<T>, private net = { delay: 60, jitter: 100, loss: 0.25 }, private random = rng(5)) {
+  constructor(size: number, start: T, rules: Rules<T>, private net = { delay: 60, jitter: 100, loss: 0.25 }, private random = rng(5), ending?: (me: string, i: number) => Ending<T> | undefined) {
     const ids = NAMES.slice(0, size)
     this.ends = ids.map((me, i) => new Synced(start, rules, { others: () => ids.filter(x => x !== me), relayed: () => false, send: (to, m) => {
       if (this.away.has(i)) return
       this.posts++
       for (let k = this.random() < 0.2 ? 2 : 1; k > 0; k--) if (this.random() >= this.net.loss) this.wire.push({ at: this.now + this.net.delay + this.random() * this.net.jitter, from: me, to: ids.indexOf(to), m: JSON.stringify(m) })
-    } }, () => {}))
+    } }, () => {}, ending?.(me, i)))
   }
   run(ms: number, each?: () => void) {
     for (const end = this.now + ms; this.now < end;) {
@@ -77,6 +77,59 @@ describe('Generala', () => {
   test('garbage is not a state', () => {
     for (const x of [null, 1, {}, { ...newGame(1, ['0', '1'], 0), dice: [1, 2, 3, 4, 9] }, { ...newGame(1, ['0', '1'], 0), cards: [{}, {}] }, { ...newGame(1, ['0', '1'], 0), turn: 2 }]) expect(generalaRules.read(x)).toBeNull()
     expect(generalaRules.read(JSON.parse(JSON.stringify(newGame(1, ['0', '1'], 0))))).toEqual(newGame(1, ['0', '1'], 0))
+  })
+})
+
+describe('Ending a match early', () => {
+  const table = (size: number, net = { delay: 60, jitter: 100, loss: 0.25 }, old: number[] = []) => {
+    const saved: number[] = Array(size).fill(0)
+    const room = new Room<Generala>(size, nothing, generalaRules, net, rng(7), (me, i) => old.includes(i) ? undefined
+      : { me, empty: nothing, match: s => ({ g: s.g, players: s.players, over: isOver(s) }), load: () => saved[i], save: g => { saved[i] = g } })
+    room.ends[0].set(newGame(9, NAMES.slice(0, size), 0), 0); room.run(8000)
+    return { room, saved, ends: room.ends }
+  }
+  for (const size of [2, 4, 6]) test(`${size} players: it closes for all once the last one agrees, not before`, () => {
+    const { room, saved, ends } = table(size)
+    ends[0].agree(room.now); room.run(8000)
+    for (const e of ends) expect(e.pending()?.by).toBe('0')
+    for (let i = 1; i < size - 1; i++) ends[i].agree(room.now)
+    if (size > 2) { room.run(8000); for (const e of ends) { expect(e.closing).toBe(false); expect(e.missing(room.now)).toEqual([String(size - 1)]) } }
+    ends[size - 1].agree(room.now); room.run(8000)
+    for (const e of ends) { expect(e.closing).toBe(true); expect(e.state).toEqual(nothing); expect(e.settled(room.now)).toBe(true) }
+    expect(saved).toEqual(Array(size).fill(9))
+  })
+  test('one refusal keeps the match for everyone, and it can be asked again', () => {
+    const { room, ends } = table(3)
+    ends[0].agree(room.now); room.run(5000); ends[1].agree(room.now); ends[2].refuse(room.now); room.run(8000)
+    for (const e of ends) { expect(e.pending()).toBeNull(); expect(e.vote?.no).toBe('2'); expect(e.state.g).toBe(9) }
+    ends[2].agree(room.now); room.run(5000)
+    for (const e of ends) expect(e.pending()).toMatchObject({ n: 2, by: '2', yes: ['2'] })
+  })
+  test('both asking at the same moment is agreeing', () => {
+    const { room, ends } = table(2)
+    ends[0].agree(room.now); ends[1].agree(room.now); room.run(8000)
+    for (const e of ends) expect(e.closing).toBe(true)
+  })
+  test('whoever leaves does not block the rest, but nobody can end it alone', () => {
+    const { room, ends } = table(3)
+    ends[0].agree(room.now); room.run(3000); room.away.add(1).add(2); room.run(30_000); expect(ends[0].closing).toBe(false)
+    room.away.delete(1); room.run(8000); ends[1].agree(room.now); room.run(8000)
+    expect([ends[0].closing, ends[1].closing]).toEqual([true, true])
+    // The third one comes back with a copy of the ended match, which must not revive it nor close their screen.
+    room.away.delete(2); ends[2].vote = null; room.run(8000)
+    for (const e of ends) expect(e.state).toEqual(nothing)
+    expect(ends[2].closing).toBe(false)
+    ends[2].set(newGame(ends[2].last + 1, ['0', '1', '2'], 0), room.now); expect(ends[2].state.g).toBe(10)
+  })
+  test('leaving withdraws the question', () => {
+    const { room, ends } = table(2, { delay: 60, jitter: 0, loss: 0 })
+    ends[0].agree(room.now); room.run(1000); expect(ends[1].pending()).not.toBeNull()
+    ends[0].leave(); room.away.add(0); room.run(1000); expect(ends[1].pending()).toBeNull()
+  })
+  test('a phone with an older version is not flooded', () => {
+    const { room, ends } = table(2, { delay: 10, jitter: 0, loss: 0 }, [1]), before = room.posts
+    ends[0].agree(room.now); room.run(20_000)
+    expect(room.posts - before).toBeLessThan(60); expect(ends[0].closing).toBe(false); expect(ends[1].state.g).toBe(9)
   })
 })
 

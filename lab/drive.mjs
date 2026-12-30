@@ -94,6 +94,10 @@ export const facing = page => page.$$eval('.die', els => els.map(e => { const r 
 export const mayRestart = page => page.$eval('.end .btn.primary', b => !b.hidden && !b.disabled)
 export async function restart(pages) { for (const p of pages) if (await mayRestart(p)) { await p.click('.end .btn.primary'); return p } throw new Error('nobody can start another game') }
 
+/** One player asks to end the match; `answer` is what the others press: 'yes' or 'keep'. */
+export async function askEnd(page) { await page.click('.end-match:not([hidden])'); await page.click('dialog .danger'); await page.waitForSelector('.vote .keep:not([hidden])') }
+export async function answerEnd(page, answer) { await page.waitForSelector('.vote .yes:not([hidden])', { timeout: 15000 }); await page.click(`.vote .${answer}`) }
+
 /** Plays Truco through its buttons, without much thought. `calm` keeps the calls rare. */
 export const botTruco = (page, every = 90, calm = 0.12) => page.evaluate(([ms, calm]) => {
   clearInterval(window.__bot)
